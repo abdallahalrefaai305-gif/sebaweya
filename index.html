@@ -730,23 +730,27 @@ function initialState(hostId) {
 
 function getOnlineState() {
   return {
-    version:1,
-    board:board.slice(),
+    version: 1,
+    board: board.slice(),
     turn,
-    placed:placed.slice(),
+    placed: placed.slice(),
     phase,
     firstMove,
     extraTurn,
     removalMode,
     gameOver,
-    winner:gameOver ? opponent(turn) : null,
-    hostId:onlineHostId,
-    guestId:onlineGuestId,
-    ready:onlineReady,
-    heartbeat0:heartbeat0,
-    heartbeat1:heartbeat1,
-    turnStartedAt:turnStartedAt,
-    revision:localRevision
+    winner: gameOver ? opponent(turn) : null,
+    hostId: onlineHostId,
+    guestId: onlineGuestId,
+    ready: onlineReady,
+
+    player2Joined: !!onlineGuestId,
+    player2JoinedAt: window.onlineGuestJoinedAt || null,
+
+    heartbeat0,
+    heartbeat1,
+    turnStartedAt,
+    revision: localRevision
   };
 }
 
@@ -813,15 +817,18 @@ async function createRoom() {
 
   const state = initialState(id);
 
+  state.player2Joined = false;
+  state.player2JoinedAt = null;
+
   try {
     await apiFetch(
       SUPABASE_URL + "/rest/v1/rpc/create_room",
       {
-        method:"POST",
-        body:JSON.stringify({
-          p_code:code,
-          p_token:token,
-          p_state:state
+        method: "POST",
+        body: JSON.stringify({
+          p_code: code,
+          p_token: token,
+          p_state: state
         })
       }
     );
@@ -835,24 +842,42 @@ async function createRoom() {
     onlineGuestId = null;
     onlineReady = false;
 
+    window.onlineGuestJoinedAt = null;
+    window.hostGameStartedForRoom = null;
+
     heartbeat0 = Date.now();
     heartbeat1 = 0;
 
     turnStartedAt = Date.now();
     localRevision = 0;
+    lastKnownRevision = 0;
 
-    currentInviteLink = roomURL(code,token);
+    currentInviteLink = roomURL(code, token);
 
     try {
-      sessionStorage.setItem("sab_role_" + code,"0");
-      sessionStorage.setItem("sab_player_" + code,id);
-    } catch(error) {}
+      sessionStorage.setItem("sab_role_" + code, "0");
+      sessionStorage.setItem("sab_player_" + code, id);
+    } catch (error) {}
+
+    // تفعيل وضع الأونلاين قبل تشغيل polling.
+    online = true;
+    mode = "online";
+
+    connectionLost = false;
+    disconnectModalOpen = false;
 
     showInvitationModal();
 
     onlineMessage.textContent = "تم إنشاء الغرفة بنجاح.";
 
-  } catch(error) {
+    // تشغيل المراقبة فور إنشاء الغرفة.
+    startOnlineSystems();
+
+  } catch (error) {
+    online = false;
+
+    stopOnlineSystems();
+
     onlineMessage.textContent =
       "تعذر إنشاء الغرفة. تأكد من الاتصال بالإنترنت وحاول مرة أخرى.";
   }
@@ -867,11 +892,11 @@ async function readRoom(code) {
     "?code=eq." + encodeURIComponent(code) +
     "&select=code,state";
 
-  const data = await apiFetch(url,{
-    method:"GET"
+  const data = await apiFetch(url, {
+    method: "GET"
   });
 
-  if(!Array.isArray(data) || data.length === 0) {
+  if (!Array.isArray(data) || data.length === 0) {
     throw new Error("ROOM_NOT_FOUND");
   }
 
@@ -885,7 +910,7 @@ async function readRoom(code) {
 async function joinRoom(input) {
   const invitation = parseInvitation(input);
 
-  if(!invitation) {
+  if (!invitation) {
     onlineMessage.textContent =
       "اكتب كودًا صحيحًا من ٤ حروف أو أرقام، أو الصق رابط الدعوة.";
     return;
@@ -896,7 +921,7 @@ async function joinRoom(input) {
   try {
     const room = await readRoom(invitation.code);
 
-    if(!invitation.token) {
+    if (!invitation.token) {
       onlineMessage.innerHTML =
         '<span style="color:#f3c66e">الكود صح بس محتاج لينك الدعوة كامل عشان تلعب — اطلب من صاحب الغرفة يبعتهولك.</span>';
       return;
@@ -907,7 +932,7 @@ async function joinRoom(input) {
 
     const state = room.state;
 
-    if(!state || !state.hostId) {
+    if (!state || !state.hostId) {
       throw new Error("INVALID_ROOM");
     }
 
@@ -915,9 +940,9 @@ async function joinRoom(input) {
 
     try {
       savedRole = sessionStorage.getItem("sab_role_" + roomCode);
-    } catch(error) {}
+    } catch (error) {}
 
-    if(savedRole === "0" && state.hostId) {
+    if (savedRole === "0" && state.hostId) {
       localPlayer = 0;
       playerId = state.hostId;
     } else {
@@ -926,40 +951,72 @@ async function joinRoom(input) {
       try {
         playerId =
           sessionStorage.getItem("sab_player_" + roomCode) || "";
-      } catch(error) {}
+      } catch (error) {}
 
-      if(!playerId) {
+      if (!playerId) {
         playerId = makePlayerId();
 
         try {
-          sessionStorage.setItem("sab_role_" + roomCode,"1");
-          sessionStorage.setItem("sab_player_" + roomCode,playerId);
-        } catch(error) {}
+          sessionStorage.setItem("sab_role_" + roomCode, "1");
+          sessionStorage.setItem("sab_player_" + roomCode, playerId);
+        } catch (error) {}
       }
     }
 
-    if(localPlayer === 0) {
-      onlineHostId = state.hostId;
-    } else {
-      onlineHostId = state.hostId;
-      onlineGuestId = state.guestId || playerId;
-    }
+    onlineHostId = state.hostId;
 
-    if(localPlayer === 1) {
+    if (localPlayer === 1) {
+      if (state.player2Joined && state.guestId &&
+          state.guestId !== playerId) {
+        throw new Error("ROOM_FULL");
+      }
+
+      onlineGuestId = playerId;
+      onlineReady = true;
+
+      const joinedAt = Date.now();
+
+      window.onlineGuestJoinedAt =
+        state.player2JoinedAt || joinedAt;
+
       state.guestId = playerId;
       state.ready = true;
-      state.heartbeat1 = Date.now();
-      state.turnStartedAt = Date.now();
-      state.revision = (Number(state.revision) || 0) + 1;
+      state.player2Joined = true;
+      state.player2JoinedAt = window.onlineGuestJoinedAt;
+
+      state.heartbeat1 = joinedAt;
+      state.turnStartedAt =
+        Number(state.turnStartedAt) || joinedAt;
+
+      state.revision =
+        (Number(state.revision) || 0) + 1;
 
       const updated = await patchRoomState(state);
 
-      if(!updated) {
+      if (!updated) {
+        onlineReady = false;
+        onlineGuestId = null;
+        window.onlineGuestJoinedAt = null;
         throw new Error("TOKEN_FAILED");
       }
+
+      localRevision = Number(state.revision) || 0;
+      lastKnownRevision = localRevision;
+
+    } else {
+      onlineGuestId = state.guestId || null;
+      onlineReady = !!(
+        state.player2Joined || state.ready
+      );
+
+      window.onlineGuestJoinedAt =
+        state.player2JoinedAt || null;
+
+      localRevision = Number(state.revision) || 0;
+      lastKnownRevision = localRevision;
     }
 
-    if(!restoreOnlineState(state)) {
+    if (!restoreOnlineState(state)) {
       throw new Error("INVALID_ROOM");
     }
 
@@ -968,33 +1025,45 @@ async function joinRoom(input) {
     connectionLost = false;
     disconnectModalOpen = false;
 
-    currentInviteLink = roomURL(roomCode,roomToken);
+    currentInviteLink = roomURL(roomCode, roomToken);
 
     showGameScreen();
 
     document.getElementById("onlineConnection").classList.remove("hidden");
     document.getElementById("roomCodeDisplay").classList.remove("hidden");
+
     document.getElementById("roomCodeDisplay").textContent =
       "كود الغرفة: " + roomCode;
 
     document.getElementById("onlineConnection").textContent =
-      localPlayer === 0 ? "🌐 أنت صاحب الغرفة" : "🌐 متصل بصاحب الغرفة";
+      localPlayer === 0
+        ? "🌐 أنت صاحب الغرفة"
+        : "🌐 متصل بصاحب الغرفة";
 
-    if(!onlineReady) {
-      setStatus("في انتظار دخول صديقك...");
+    if (onlineReady) {
+      setStatus("تم الاتصال! ابدأوا مرحلة الرص.");
     } else {
-      setStatus("تم الاتصال! ابدأوا اللعب.");
+      setStatus("في انتظار دخول صديقك...");
     }
 
     startOnlineSystems();
 
-  } catch(error) {
-    if(error.message === "ROOM_NOT_FOUND") {
+  } catch (error) {
+    online = false;
+    onlineReady = false;
+
+    if (error.message === "ROOM_NOT_FOUND") {
       onlineMessage.textContent =
         "الغرفة غير موجودة. تأكد من الكود أو رابط الدعوة.";
-    } else if(error.message === "TOKEN_FAILED") {
+
+    } else if (error.message === "TOKEN_FAILED") {
       onlineMessage.textContent =
         "رابط الدعوة غير صالح أو انتهت صلاحية الدخول.";
+
+    } else if (error.message === "ROOM_FULL") {
+      onlineMessage.textContent =
+        "الغرفة دخلها لاعب آخر بالفعل.";
+
     } else {
       onlineMessage.textContent =
         "تعذر الاتصال بالغرفة. حاول مرة أخرى.";
@@ -1006,35 +1075,42 @@ async function joinRoom(input) {
    تحديث الغرفة
    ========================================== */
 
-async function patchRoomState(state) {
-  const url = ROOMS_URL +
+async function patchRoomState(state, casRevision) {
+  let url = ROOMS_URL +
     "?code=eq." + encodeURIComponent(roomCode);
 
+  // حماية من الكتابة فوق نقلة الخصم: نكتب فقط إذا لم يتغيّر رقم النسخة على الخادم.
+  if(casRevision !== undefined && casRevision !== null) {
+    url += "&state->>revision=eq." + encodeURIComponent(String(casRevision));
+  }
+
   try {
-    const result = await apiFetch(url,{
-      method:"PATCH",
-      headers:{
-        "x-room-token":roomToken,
-        "Prefer":"return=representation"
+    const result = await apiFetch(url, {
+      method: "PATCH",
+      headers: {
+        "x-room-token": roomToken,
+        "Prefer": "return=representation"
       },
-      body:JSON.stringify({
-        state:state
+      body: JSON.stringify({
+        state: state
       })
     });
 
-    if(!Array.isArray(result) || result.length === 0) {
+    if (!Array.isArray(result) || result.length === 0) {
       return false;
     }
 
     return true;
 
-  } catch(error) {
+  } catch (error) {
     return false;
   }
 }
 
 async function publishOnlineState() {
-  if(!online || !roomToken || onlineBusy) return false;
+  if (!online || !roomToken || onlineBusy) {
+    return false;
+  }
 
   onlineBusy = true;
 
@@ -1042,15 +1118,21 @@ async function publishOnlineState() {
     localRevision++;
 
     const state = getOnlineState();
+
     const success = await patchRoomState(state);
 
-    if(!success) {
+    if (!success) {
       setStatus("تعذر حفظ النقلة. تحقق من الاتصال.");
       return false;
     }
 
     lastKnownRevision = localRevision;
+
     return true;
+
+  } catch (error) {
+    setStatus("تعذر الاتصال بالخادم. جاري إعادة المحاولة.");
+    return false;
 
   } finally {
     onlineBusy = false;
@@ -1061,69 +1143,173 @@ async function publishOnlineState() {
    مزامنة الحالة القادمة من الخصم
    ========================================== */
 
+function startHostGameAfterGuestJoined() {
+  if (localPlayer !== 0 || !onlineReady || !onlineGuestId) {
+    return false;
+  }
+
+  // منع تكرار بدء المباراة مع كل polling.
+  if (window.hostGameStartedForRoom === roomCode) {
+    return false;
+  }
+
+  // تجهيز حالة البداية الأصلية للعبة.
+  const freshState = initialState(onlineHostId);
+
+  board = freshState.board.slice();
+  placed = [0, 0];
+  turn = 0;
+  phase = "placing";
+
+  firstMove = freshState.firstMove;
+  extraTurn = freshState.extraTurn;
+  removalMode = freshState.removalMode;
+  gameOver = false;
+
+  // الانتقال من الشاشة الرئيسية إلى شاشة اللعب.
+  showGameScreen();
+
+  // إغلاق مودال انتظار الصديق.
+  const modal = document.getElementById("modal");
+
+  if (modal) {
+    modal.classList.add("hidden");
+  }
+
+  // تحديث الرقعة والحالة المرئية.
+  clearSelection();
+  render();
+  updateTurnStatus();
+
+  setStatus("تم اتصال اللاعب الثاني! ابدأوا رص القشاط.");
+
+  // تسجيل أن المباراة بدأت لهذه الغرفة.
+  window.hostGameStartedForRoom = roomCode;
+
+  return true;
+}
+
 async function pollRoom() {
-  if(!online || !roomCode) return;
+  if (!online || !roomCode) {
+    return;
+  }
 
   try {
     const room = await readRoom(roomCode);
     const state = room.state;
 
-    if(!state) return;
+    if (!state) {
+      return;
+    }
 
-    if(state.revision > lastKnownRevision) {
+    const serverRevision = Number(state.revision) || 0;
+
+    // استقبال تحديثات حالة اللعبة.
+    if (serverRevision > lastKnownRevision) {
       const previousTurnStarted = turnStartedAt;
 
-      restoreOnlineState(state);
+      if (restoreOnlineState(state)) {
+        lastKnownRevision = serverRevision;
+        localRevision = Math.max(localRevision, serverRevision);
 
-      if(previousTurnStarted !== turnStartedAt) {
-        lastWarningSecond = -1;
-      }
+        if (previousTurnStarted !== turnStartedAt) {
+          lastWarningSecond = -1;
+        }
 
-      if(gameOver && !document.getElementById("modal").classList.contains("hidden")) {
-        return;
-      }
-
-      if(!gameOver) {
-        setStatus(
-          "دور " + playerName(turn) +
-          (turn === localPlayer ? " — دورك!" : " — دور الخصم.")
-        );
+        if (
+          gameOver &&
+          !document.getElementById("modal").classList.contains("hidden")
+        ) {
+          return;
+        }
       }
     }
 
+    // تحديث بيانات اللاعب الثاني.
     onlineGuestId = state.guestId || null;
-    onlineReady = !!state.ready;
 
+    window.onlineGuestJoinedAt =
+      state.player2JoinedAt ||
+      window.onlineGuestJoinedAt ||
+      null;
+
+    const player2IsHere =
+      state.player2Joined === true ||
+      state.ready === true;
+
+    onlineReady = player2IsHere;
+
+    // نسجّل لحظة اكتمال الاتصال: قبلها أي نبض قديم مايتحسبش انقطاع.
+    if (player2IsHere && !window.onlineReadyAt) {
+      window.onlineReadyAt = Date.now();
+    }
+
+    // انتظار اللاعب الثاني.
+    if (!player2IsHere) {
+      setStatus("في انتظار دخول اللاعب الثاني...");
+      return;
+    }
+
+    // تجهيز المباراة والانتقال لشاشة اللعب عند صاحب الغرفة.
+    if (localPlayer === 0) {
+      startHostGameAfterGuestJoined();
+    }
+
+    // ضمان مرحلة الرص قبل بداية اللعب.
+    if (!gameOver && phase !== "playing") {
+      phase = "placing";
+    }
+
+    // إعلان الاتصال مرة واحدة لكل غرفة، بدل ما نكتب نفس الرسالة كل ثانية.
+    if (window.joinAnnouncedForRoom !== roomCode) {
+      window.joinAnnouncedForRoom = roomCode;
+      setStatus(
+        localPlayer === 0
+          ? "تم اتصال اللاعب الثاني! ابدأوا رص القشاط."
+          : "تم الاتصال! ابدأوا رص القشاط."
+      );
+    }
+
+    // متابعة نبض اتصال الخصم.
     const opponentBeat = localPlayer === 0
       ? Number(state.heartbeat1 || 0)
       : Number(state.heartbeat0 || 0);
 
     lastOpponentHeartbeat = opponentBeat;
 
-    if(!onlineReady) {
-      setStatus("في انتظار دخول اللاعب الثاني...");
-      return;
+    if (opponentBeat) {
+      window.sawOpponentBeat = true;
     }
 
-    if(opponentBeat && Date.now() - opponentBeat > OFFLINE_LIMIT) {
-      if(!connectionLost) {
+    const opponentGone = !!(
+      opponentBeat &&
+      window.sawOpponentBeat &&
+      window.onlineReadyAt &&
+      opponentBeat > window.onlineReadyAt &&
+      Date.now() - opponentBeat > OFFLINE_LIMIT
+    );
+
+    if (opponentGone) {
+      if (!connectionLost) {
         connectionLost = true;
         showDisconnectModal();
       }
-    } else if(connectionLost && opponentBeat &&
-              Date.now() - opponentBeat <= OFFLINE_LIMIT) {
+
+    } else if (connectionLost && opponentBeat) {
       connectionLost = false;
 
-      if(disconnectModalOpen) {
+      if (disconnectModalOpen) {
         document.getElementById("modal").classList.add("hidden");
         disconnectModalOpen = false;
       }
 
       setStatus("عاد الخصم للاتصال! المباراة مستمرة.");
+      updateTurnStatus();
     }
 
-  } catch(error) {
-    // يستمر النظام في المحاولة التالية.
+  } catch (error) {
+    // إعادة المحاولة في دورة polling التالية.
+    return;
   }
 }
 
@@ -1139,26 +1325,27 @@ async function sendHeartbeat() {
 
     if(!room || !room.state) return;
 
-    const state = room.state;
+    const serverRevision = Number(room.state.revision) || 0;
 
-    if(localPlayer === 0) {
-      state.heartbeat0 = Date.now();
-    } else {
-      state.heartbeat1 = Date.now();
+    // ندمج أي نقلة وصلت من الخصم قبل ما نبعت النبض، عشان ما نكتبش حالة قديمة.
+    if(serverRevision > lastKnownRevision) {
+      restoreOnlineState(room.state);
     }
 
-    state.revision = (Number(state.revision) || 0) + 1;
+    const state = getOnlineState();
+    const now = Date.now();
 
-    const success = await patchRoomState(state);
+    if(localPlayer === 0) state.heartbeat0 = now;
+    else state.heartbeat1 = now;
+
+    // النبض مايزوّدش رقم النسخة: زيادته كانت بتخلي الطرفين يكتبوا فوق بعض.
+    state.revision = Number(state.revision) || 0;
+
+    const success = await patchRoomState(state, serverRevision);
 
     if(success) {
-      if(localPlayer === 0) heartbeat0 = state.heartbeat0;
-      else heartbeat1 = state.heartbeat1;
-
-      lastKnownRevision = Math.max(
-        lastKnownRevision,
-        Number(state.revision)
-      );
+      if(localPlayer === 0) heartbeat0 = now;
+      else heartbeat1 = now;
     }
 
   } catch(error) {}
@@ -1169,9 +1356,17 @@ async function sendHeartbeat() {
    ========================================== */
 
 function stopOnlineSystems() {
-  clearInterval(pollTimer);
-  clearInterval(heartbeatTimer);
-  clearInterval(countdownTimer);
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+  }
+
+  if (heartbeatTimer !== null) {
+    clearInterval(heartbeatTimer);
+  }
+
+  if (countdownTimer !== null) {
+    clearInterval(countdownTimer);
+  }
 
   pollTimer = null;
   heartbeatTimer = null;
@@ -1181,20 +1376,27 @@ function stopOnlineSystems() {
 function startOnlineSystems() {
   stopOnlineSystems();
 
+  // فحص الغرفة فورًا دون انتظار أول ثانية.
+  pollRoom();
+
+  // مراقبة الغرفة كل ثانية.
   pollTimer = setInterval(() => {
     pollRoom();
-  },1000);
+  }, 1000);
 
+  // إرسال نبض الاتصال.
   heartbeatTimer = setInterval(() => {
-    sendHeartbeat();
-  },HEARTBEAT_INTERVAL);
+    if (online) {
+      sendHeartbeat();
+    }
+  }, HEARTBEAT_INTERVAL);
 
+  // تحديث عداد الوقت.
   countdownTimer = setInterval(() => {
-    updateOnlineTimer();
-  },200);
-
-  pollRoom();
-  sendHeartbeat();
+    if (online) {
+      updateOnlineTimer();
+    }
+  }, 200);
 }
 
 /* ==========================================
@@ -3083,28 +3285,5 @@ checkInvitationOnLoad();
 </script>
 
 <script>if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("./sw.js").catch(function(){});});}</script>
-
-<script>
-/* تعطيل الأونلاين مؤقتًا — قيد التطوير */
-(function(){
-  function gate(){
-    var b=document.getElementById('homeOnline');
-    if(!b) return;
-    b.setAttribute('aria-disabled','true');
-    b.style.opacity='0.55';
-    b.style.filter='grayscale(0.7)';
-    if(!b.querySelector('.soon-tag')){
-      var t=document.createElement('span');
-      t.className='soon-tag';
-      t.textContent='قيد التطوير — قريب';
-      t.style.cssText='display:block;margin-top:6px;font-size:12px;font-weight:700;color:#ffd08a;background:rgba(0,0,0,.28);border-radius:8px;padding:3px 8px;';
-      b.appendChild(t);
-    }
-    b.addEventListener('click',function(e){e.preventDefault();e.stopImmediatePropagation();return false;},true);
-  }
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',gate); else gate();
-  setTimeout(gate,600); setTimeout(gate,2000);
-})();
-</script>
 </body>
 </html>
