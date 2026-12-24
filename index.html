@@ -1,0 +1,1312 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#382318">
+<meta name="description" content="السبعاوية - لعبة القشاط المصرية الشعبية القديمة">
+<title>السبعاوية 🇪🇬</title>
+
+<style>
+:root {
+  --bg:#211710;
+  --wood:#9a6337;
+  --wood-light:#c28a53;
+  --cream:#f1d7a6;
+  --dark:#39251c;
+  --gold:#e7b75f;
+  --green:#426d46;
+}
+* {box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+body {
+  margin:0;
+  min-height:100vh;
+  background:radial-gradient(ellipse at top,#513624,#211710 75%);
+  color:#fff0d4;
+  font-family:Tahoma,Arial,sans-serif;
+  overflow-x:hidden;
+}
+button {font-family:inherit;cursor:pointer;touch-action:manipulation}
+.app {
+  width:100%;
+  max-width:480px;
+  margin:auto;
+  padding:12px 12px 28px;
+}
+header {text-align:center;padding:9px 0 13px}
+h1 {
+  margin:0;
+  color:#f5d18e;
+  font-size:31px;
+  text-shadow:0 3px 4px #100a06;
+}
+.subtitle {color:#d2b58c;font-size:13px;margin-top:5px}
+.panel {
+  background:linear-gradient(145deg,#563b2b,#39261c);
+  border:1px solid #876044;
+  border-radius:15px;
+  padding:12px;
+  margin-bottom:11px;
+  box-shadow:0 5px 15px #0005;
+}
+.section-title {
+  color:#f1cb83;
+  font-size:14px;
+  font-weight:bold;
+  margin-bottom:9px;
+}
+.mode-buttons {display:flex;gap:8px}
+.mode-btn,.level-btn {
+  flex:1;
+  padding:11px 5px;
+  border-radius:10px;
+  border:1px solid #97704c;
+  background:#302017;
+  color:#f5dfbd;
+  font-size:14px;
+  font-weight:bold;
+}
+.mode-btn.active,.level-btn.active {
+  background:#a66b36;
+  border-color:#f3ca83;
+  color:white;
+}
+.levels {display:flex;gap:7px;margin-top:10px}
+.level-btn {padding:9px 4px;font-size:13px}
+.hidden {display:none!important}
+.scores {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:9px;
+  margin-bottom:11px;
+}
+.score {
+  border-radius:12px;
+  padding:11px 8px;
+  text-align:center;
+  background:#38271e;
+  border:2px solid #755037;
+}
+.score.active-player {border-color:#f3c66e;background:#59402b}
+.player-name {font-size:15px;font-weight:bold;margin-bottom:6px}
+.counter {font-size:29px;font-weight:bold}
+.counter-label {font-size:11px;color:#cdb695}
+.piece-demo {
+  display:inline-block;
+  width:12px;height:12px;
+  border-radius:50%;
+  vertical-align:middle;
+  margin-left:4px;
+  border:1px solid #ffffff80;
+}
+.light-demo {background:#f1dfb7}
+.dark-demo {background:#30221b}
+.status {
+  background:#1b261a;
+  border:1px solid #58784b;
+  border-radius:12px;
+  padding:13px 10px;
+  text-align:center;
+  font-size:14px;
+  line-height:1.8;
+  margin-bottom:12px;
+  color:#e5edc9;
+  min-height:52px;
+}
+.board-frame {
+  padding:9px;
+  border-radius:15px;
+  background:linear-gradient(135deg,#d09a5d,#714326 48%,#bd8750);
+  box-shadow:0 8px 18px #0008,inset 0 0 0 3px #56351e;
+  border:2px solid #dfae70;
+  width:100%;
+}
+.board {
+  width:100%;
+  aspect-ratio:1;
+  display:grid;
+  grid-template-columns:repeat(7,minmax(0,1fr));
+  grid-template-rows:repeat(7,minmax(0,1fr));
+  background:
+    repeating-linear-gradient(0deg,transparent 0px,transparent 27px,#ffffff09 28px),
+    repeating-linear-gradient(90deg,#9c653c,#b77e49 45%,#936039 100%);
+  border:2px solid #58371f;
+  overflow:hidden;
+}
+.cell {
+  border:1px solid #59391f;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  min-width:0;
+  min-height:0;
+  position:relative;
+  background:linear-gradient(135deg,#c28c56aa,#83512e55);
+  padding:0;
+}
+.cell:nth-child(odd) {background:linear-gradient(135deg,#ad7746aa,#80502d66)}
+.cell.center-cell {background:#d4a267}
+.cell.selected {
+  background:#e7c66b!important;
+  box-shadow:inset 0 0 0 3px #fff2a3;
+}
+.cell.hint::after {
+  content:"";
+  position:absolute;
+  width:27%;
+  height:27%;
+  border-radius:50%;
+  background:#fff1a9;
+  box-shadow:0 0 8px #fff;
+}
+.piece {
+  width:75%;
+  height:75%;
+  border-radius:50%;
+  position:relative;
+  z-index:1;
+  box-shadow:inset -3px -4px 5px #0006,inset 2px 2px 4px #ffffff88,0 2px 3px #0008;
+  border:2px solid #ffffff45;
+  pointer-events:none;
+}
+.piece.light {
+  background:radial-gradient(circle at 35% 25%,#fff5d8,#ead5a9 45%,#a88a5c);
+}
+.piece.dark {
+  background:radial-gradient(circle at 35% 25%,#8b6042,#3b251c 55%,#1b110e);
+  border-color:#ad8060;
+}
+.actions {
+  display:flex;
+  gap:8px;
+  margin-top:13px;
+}
+.action-btn {
+  flex:1;
+  border:1px solid #b18a59;
+  border-radius:11px;
+  background:#68452d;
+  color:#fff0d4;
+  padding:13px 5px;
+  font-weight:bold;
+  font-size:14px;
+}
+.action-btn.primary {background:#a36b36;border-color:#edc27b}
+.action-btn:active,.mode-btn:active {transform:scale(.97)}
+.help {
+  color:#d6bd9a;
+  font-size:12px;
+  line-height:1.9;
+  margin-top:13px;
+}
+.help strong {color:#f0ce8b}
+.footer {text-align:center;color:#9f8063;font-size:11px;margin-top:18px}
+.modal-backdrop {
+  position:fixed;
+  inset:0;
+  z-index:10;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:#000b;
+  padding:20px;
+}
+.modal {
+  background:#493020;
+  border:2px solid #c3945b;
+  border-radius:18px;
+  padding:23px 17px;
+  width:100%;
+  max-width:340px;
+  text-align:center;
+  box-shadow:0 10px 40px #0009;
+}
+.modal h2 {color:#f2cd8b;margin:0 0 12px}
+.modal p {line-height:1.9;color:#f1ddbf;font-size:14px}
+.modal button {width:100%;margin-top:9px}
+@media(max-width:370px) {
+  .app {padding:8px}
+  h1 {font-size:27px}
+  .board-frame {padding:6px}
+  .panel {padding:9px}
+  .cell {border-width:1px}
+}
+</style>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+</head>
+
+<body>
+<div class="app">
+
+<header>
+  <h1>السبعاوية 🇪🇬</h1>
+  <div class="subtitle">لعبة القشاط المصرية الشعبية</div>
+</header>
+
+<div class="panel">
+  <div class="section-title">اختار طريقة اللعب</div>
+  <div class="mode-buttons">
+    <button class="mode-btn active" id="computerMode">🤖 ضد الكمبيوتر</button>
+    <button class="mode-btn" id="twoMode">👥 لاعبان</button>
+  </div>
+  <div class="levels" id="levels">
+    <button class="level-btn active" data-level="easy">سهل</button>
+    <button class="level-btn" data-level="medium">متوسط</button>
+    <button class="level-btn" data-level="hard">صعب</button>
+  </div>
+</div>
+
+<div class="scores">
+  <div class="score active-player" id="score0">
+    <div class="player-name"><span class="piece-demo light-demo"></span> لَبِن</div>
+    <div class="counter" id="count0">24</div>
+    <div class="counter-label">قشاط متبقي</div>
+  </div>
+  <div class="score" id="score1">
+    <div class="player-name"><span class="piece-demo dark-demo"></span> محروق</div>
+    <div class="counter" id="count1">24</div>
+    <div class="counter-label">قشاط متبقي</div>
+  </div>
+</div>
+
+<div class="status" id="status" aria-live="polite">
+  مرحلة الرص: دور اللَبِن.
+</div>
+
+<div class="board-frame">
+  <div class="board" id="board"></div>
+</div>
+
+<div class="actions">
+  <button class="action-btn primary" id="restart">🔄 مباراة جديدة</button>
+  <button class="action-btn" id="rulesBtn">📜 القواعد</button>
+</div>
+
+<div class="panel help">
+  <strong>طريقة اللعب:</strong><br>
+  ١- كل لاعب يرص ٢٤ قشاط بالتبادل.<br>
+  ٢- الخانة الموجودة في المنتصف تفضل فاضية.<br>
+  ٣- بعد الرص، أول حركة تكون إلى المنتصف.<br>
+  ٤- الحركة خانة واحدة أفقيًا أو رأسيًا فقط.<br>
+  ٥- حاصر قشاط الخصم بين قشاطين من قشاطاتك على نفس الخط عشان تاكله.<br>
+  ٦- كل أكل يمنحك حركة إضافية.<br>
+  ٧- لو مفيش حركة قانونية، اختار قشاطًا للخصم لإزالته وفتح الطريق.<br>
+  ٨- اللي ياكل كل قشاطات الخصم يكسب.
+</div>
+
+<div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية</div>
+</div>
+
+<div class="modal-backdrop hidden" id="modal">
+  <div class="modal">
+    <h2 id="modalTitle">انتهت المباراة!</h2>
+    <p id="modalText"></p>
+    <button class="action-btn primary" id="playAgain">العب من جديد</button>
+    <button class="action-btn" id="closeModal">إغلاق</button>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* ==========================================
+   السبعاوية
+   7 × 7 = 49 خانة
+   24 قشاط لكل لاعب
+   ========================================== */
+
+const SIZE = 7;
+const TOTAL = 49;
+const CENTER = 24;
+const EMPTY = -1;
+
+const boardElement = document.getElementById("board");
+const statusElement = document.getElementById("status");
+const count0Element = document.getElementById("count0");
+const count1Element = document.getElementById("count1");
+
+let board = Array(TOTAL).fill(EMPTY);
+let turn = 0;
+let placed = [0,0];
+let phase = "placing";
+let selected = -1;
+let firstMove = true;
+let extraTurn = false;
+let removalMode = false;
+let gameOver = false;
+let mode = "computer";
+let difficulty = "easy";
+let busy = false;
+let hints = [];
+let lastCapture = 0;
+let aiTimer = null;
+
+const DIRECTIONS = [
+  [-1,0],
+  [1,0],
+  [0,-1],
+  [0,1]
+];
+
+function inside(r,c) {
+  return r >= 0 && r < SIZE && c >= 0 && c < SIZE;
+}
+
+function index(r,c) {
+  return r * SIZE + c;
+}
+
+function row(i) {
+  return Math.floor(i / SIZE);
+}
+
+function col(i) {
+  return i % SIZE;
+}
+
+function neighbor(i,dr,dc) {
+  const r = row(i) + dr;
+  const c = col(i) + dc;
+  return inside(r,c) ? index(r,c) : -1;
+}
+
+function countPieces(b,player) {
+  let n = 0;
+  for(let i=0;i<TOTAL;i++) {
+    if(b[i] === player) n++;
+  }
+  return n;
+}
+
+function isComputerTurn() {
+  return mode === "computer" && turn === 1;
+}
+
+function updateScores() {
+  count0Element.textContent = countPieces(board,0);
+  count1Element.textContent = countPieces(board,1);
+
+  document.getElementById("score0")
+    .classList.toggle("active-player",turn === 0 && !gameOver);
+
+  document.getElementById("score1")
+    .classList.toggle("active-player",turn === 1 && !gameOver);
+}
+
+function playerName(p) {
+  return p === 0 ? "اللَبِن" : "المحروق";
+}
+
+function opponent(p) {
+  return 1-p;
+}
+
+function render() {
+  boardElement.innerHTML = "";
+
+  for(let i=0;i<TOTAL;i++) {
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.className = "cell";
+    cell.setAttribute("aria-label","الخانة " + (i+1));
+
+    if(i === CENTER) cell.classList.add("center-cell");
+    if(i === selected) cell.classList.add("selected");
+    if(hints.includes(i)) cell.classList.add("hint");
+
+    if(board[i] !== EMPTY) {
+      const piece = document.createElement("span");
+      piece.className = "piece " +
+        (board[i] === 0 ? "light" : "dark");
+      cell.appendChild(piece);
+    }
+
+    cell.addEventListener("click",() => handleCell(i));
+    boardElement.appendChild(cell);
+  }
+
+  updateScores();
+}
+
+function setStatus(message) {
+  statusElement.textContent = message;
+}
+
+function updateTurnStatus(message) {
+  if(gameOver) return;
+
+  if(phase === "placing") {
+    setStatus(
+      "مرحلة الرص — دور " + playerName(turn) +
+      " | رص " + (24-placed[turn]) + " قشاط"
+    );
+    return;
+  }
+
+  if(removalMode) {
+    setStatus(
+      playerName(turn) +
+      " مقفول ومحتاج يشيل قشاط من الخصم عشان يفتح طريق."
+    );
+    return;
+  }
+
+  if(firstMove) {
+    setStatus(
+      "دور " + playerName(turn) +
+      " — أول حركة: انقل قشاط إلى الخانة الوسطى."
+    );
+    return;
+  }
+
+  setStatus(
+    message ||
+    "دور " + playerName(turn) +
+    (extraTurn ? " — عندك حركة إضافية!" : " — اختار قشاط للتحريك.")
+  );
+}
+
+function clearSelection() {
+  selected = -1;
+  hints = [];
+}
+
+function legalDestinations(b,from,player,isFirst) {
+  const result = [];
+
+  if(from < 0 || b[from] !== player) return result;
+
+  for(const [dr,dc] of DIRECTIONS) {
+    const to = neighbor(from,dr,dc);
+    if(to < 0 || b[to] !== EMPTY) continue;
+
+    if(isFirst && to !== CENTER) continue;
+    result.push(to);
+  }
+
+  return result;
+}
+
+function allMoves(b,player,isFirst) {
+  const moves = [];
+
+  for(let i=0;i<TOTAL;i++) {
+    if(b[i] !== player) continue;
+
+    const destinations = legalDestinations(b,i,player,isFirst);
+
+    for(const to of destinations) {
+      moves.push({type:"move",from:i,to});
+    }
+  }
+
+  return moves;
+}
+
+/*
+  الأكل:
+  عند وصول القشاط إلى الخانة الجديدة،
+  يتم فحص الاتجاهات الأربعة.
+  إذا كان المجاور للوجهة خصمًا،
+  والذي يليه قشاطًا من نفس اللاعب،
+  يتم إزالة قشاط الخصم.
+*/
+
+function getCaptures(b,from,to,player) {
+  const captured = [];
+
+  for(const [dr,dc] of DIRECTIONS) {
+    const enemy = neighbor(to,dr,dc);
+    if(enemy < 0 || b[enemy] !== opponent(player)) continue;
+
+    const friendly = neighbor(enemy,dr,dc);
+
+    if(friendly >= 0 && b[friendly] === player) {
+      captured.push(enemy);
+    }
+  }
+
+  return captured;
+}
+
+function applyMove(b,move,player) {
+  const next = b.slice();
+
+  if(move.type === "remove") {
+    next[move.target] = EMPTY;
+    return {board:next,captured:1};
+  }
+
+  next[move.from] = EMPTY;
+  next[move.to] = player;
+
+  const captures = getCaptures(next,move.from,move.to,player);
+
+  for(const target of captures) {
+    next[target] = EMPTY;
+  }
+
+  return {board:next,captured:captures.length};
+}
+
+function finishGame(winner) {
+  gameOver = true;
+  busy = false;
+  clearTimeout(aiTimer);
+  clearSelection();
+  render();
+
+  const title = "🏆 فاز " + playerName(winner) + "!";
+  const text =
+    "مبروك! " + playerName(winner) +
+    " كسب المباراة وأكل كل قشاطات الخصم.";
+
+  document.getElementById("modalTitle").textContent = title;
+  document.getElementById("modalText").textContent = text;
+  document.getElementById("modal").classList.remove("hidden");
+
+  setStatus(title);
+}
+
+function checkVictory() {
+  if(countPieces(board,0) === 0) {
+    finishGame(1);
+    return true;
+  }
+
+  if(countPieces(board,1) === 0) {
+    finishGame(0);
+    return true;
+  }
+
+  return false;
+}
+
+function getRemovalTargets(b,player) {
+  const targets = [];
+
+  for(let i=0;i<TOTAL;i++) {
+    if(b[i] === opponent(player)) targets.push(i);
+  }
+
+  return targets;
+}
+
+/*
+  إذا لم توجد أي حركة قانونية:
+  يزيل اللاعب قشاطًا واحدًا للخصم.
+  يظل الدور لنفس اللاعب بعد الإزالة.
+*/
+
+function checkBlocked() {
+  if(gameOver || phase !== "playing") return false;
+
+  const moves = allMoves(board,turn,firstMove);
+
+  if(moves.length > 0) {
+    removalMode = false;
+    return false;
+  }
+
+  if(countPieces(board,opponent(turn)) === 0) {
+    finishGame(turn);
+    return true;
+  }
+
+  removalMode = true;
+  clearSelection();
+
+  if(isComputerTurn()) {
+    busy = true;
+    render();
+    setStatus("الكمبيوتر مقفول — بيختار قشاطًا لفتـح الطريق...");
+    aiTimer = setTimeout(computerRemove,450);
+  } else {
+    setStatus(
+      playerName(turn) +
+      " مقفول! اضغط على أي قشاط للمحروق/اللَبِن من الخصم لإزالته."
+    );
+    render();
+  }
+
+  return true;
+}
+
+function switchTurn() {
+  turn = opponent(turn);
+  extraTurn = false;
+  clearSelection();
+  removalMode = false;
+
+  updateScores();
+
+  if(checkBlocked()) return;
+
+  updateTurnStatus();
+  render();
+  scheduleComputer();
+}
+
+function afterMove(captures) {
+  if(checkVictory()) return;
+
+  if(firstMove) firstMove = false;
+
+  lastCapture = captures;
+
+  if(captures > 0) {
+    extraTurn = true;
+    clearSelection();
+
+    const msg =
+      "🔥 " + playerName(turn) +
+      " أكل " + captures +
+      " قشاط! عنده حركة إضافية.";
+
+    if(checkBlocked()) return;
+
+    setStatus(msg);
+    render();
+    scheduleComputer();
+  } else {
+    switchTurn();
+  }
+}
+
+function makeMove(from,to) {
+  if(gameOver || board[from] !== turn || board[to] !== EMPTY) return;
+
+  const valid = legalDestinations(board,from,turn,firstMove);
+  if(!valid.includes(to)) return;
+
+  const result = applyMove(
+    board,
+    {type:"move",from,to},
+    turn
+  );
+
+  board = result.board;
+  clearSelection();
+  render();
+
+  afterMove(result.captured);
+}
+
+function placePiece(i) {
+  if(i === CENTER || board[i] !== EMPTY) return;
+
+  board[i] = turn;
+  placed[turn]++;
+
+  clearSelection();
+
+  if(placed[0] === 24 && placed[1] === 24) {
+    phase = "playing";
+    firstMove = true;
+    turn = 0;
+    extraTurn = false;
+
+    render();
+    setStatus(
+      "اكتمل الرص! أول حركة للَبِن: انقل قشاطًا إلى الخانة الوسطى."
+    );
+    scheduleComputer();
+    return;
+  }
+
+  turn = opponent(turn);
+
+  render();
+  updateTurnStatus();
+  scheduleComputer();
+}
+
+function removeEnemyPiece(i) {
+  if(board[i] !== opponent(turn)) return;
+
+  board[i] = EMPTY;
+  removalMode = false;
+  clearSelection();
+  render();
+
+  if(checkVictory()) return;
+
+  setStatus(
+    "تمت إزالة قشاط الخصم. " +
+    playerName(turn) + " يستكمل اللعب."
+  );
+
+  if(checkBlocked()) return;
+
+  updateTurnStatus();
+  render();
+  scheduleComputer();
+}
+
+function handleCell(i) {
+  if(gameOver || busy || isComputerTurn()) return;
+
+  if(phase === "placing") {
+    if(board[i] === EMPTY) placePiece(i);
+    return;
+  }
+
+  if(removalMode) {
+    if(board[i] === opponent(turn)) {
+      removeEnemyPiece(i);
+    } else {
+      setStatus("اختار قشاطًا من الخصم عشان تشيله.");
+    }
+    return;
+  }
+
+  if(selected === -1) {
+    if(board[i] === turn) {
+      selected = i;
+      hints = legalDestinations(board,i,turn,firstMove);
+
+      if(hints.length === 0) {
+        selected = -1;
+        hints = [];
+        setStatus("القشاط ده مفيش قدامه حركة قانونية.");
+      } else {
+        setStatus(
+          "اختار الخانة اللي هتنقل ليها القشاط."
+        );
+      }
+
+      render();
+    } else {
+      setStatus("اختار قشاطك الأول.");
+    }
+    return;
+  }
+
+  if(i === selected) {
+    clearSelection();
+    render();
+    updateTurnStatus();
+    return;
+  }
+
+  if(board[i] === turn) {
+    selected = i;
+    hints = legalDestinations(board,i,turn,firstMove);
+    render();
+    return;
+  }
+
+  if(hints.includes(i)) {
+    makeMove(selected,i);
+    return;
+  }
+
+  setStatus("الحركة دي مش قانونية. الحركة خانة واحدة أفقي أو رأسي.");
+}
+
+/* ==========================================
+   الذكاء الاصطناعي
+   ========================================== */
+
+function cloneState(state) {
+  return {
+    board:state.board.slice(),
+    turn:state.turn,
+    first:state.first
+  };
+}
+
+function getActions(state) {
+  const moves = allMoves(
+    state.board,
+    state.turn,
+    state.first
+  );
+
+  if(moves.length) return moves;
+
+  const targets = getRemovalTargets(state.board,state.turn);
+
+  return targets.map(target => ({
+    type:"remove",
+    target
+  }));
+}
+
+function transition(state,action) {
+  const result = applyMove(
+    state.board,
+    action,
+    state.turn
+  );
+
+  const next = {
+    board:result.board,
+    turn:state.turn,
+    first:state.first
+  };
+
+  if(action.type === "remove") {
+    return next;
+  }
+
+  if(next.first) next.first = false;
+
+  if(result.captured === 0) {
+    next.turn = opponent(next.turn);
+  }
+
+  return next;
+}
+
+function mobility(b,player,isFirst) {
+  return allMoves(b,player,isFirst).length;
+}
+
+function evaluate(state,computerPlayer) {
+  const b = state.board;
+  const myPieces = countPieces(b,computerPlayer);
+  const enemyPieces = countPieces(b,opponent(computerPlayer));
+
+  if(enemyPieces === 0) return 100000;
+  if(myPieces === 0) return -100000;
+
+  const myMoves = mobility(b,computerPlayer,state.first);
+  const enemyMoves = mobility(b,opponent(computerPlayer),state.first);
+
+  let score = (myPieces-enemyPieces)*110;
+  score += (myMoves-enemyMoves)*4;
+
+  // قيمة إضافية للقشاطات القريبة من الوسط
+  for(let i=0;i<TOTAL;i++) {
+    if(b[i] === EMPTY) continue;
+
+    const distance =
+      Math.abs(row(i)-3)+Math.abs(col(i)-3);
+
+    const value = (6-distance)*0.5;
+
+    score += b[i] === computerPlayer ? value : -value;
+  }
+
+  return score;
+}
+
+function actionScore(state,action,player) {
+  const next = transition(state,action);
+  return evaluate(next,player);
+}
+
+function minimax(state,depth,alpha,beta,computerPlayer) {
+  const myPieces = countPieces(state.board,computerPlayer);
+  const enemyPieces = countPieces(state.board,opponent(computerPlayer));
+
+  if(myPieces === 0) return -100000-depth;
+  if(enemyPieces === 0) return 100000+depth;
+
+  if(depth <= 0) {
+    return evaluate(state,computerPlayer);
+  }
+
+  let actions = getActions(state);
+
+  if(actions.length === 0) {
+    return evaluate(state,computerPlayer);
+  }
+
+  // ترتيب الحركات لتقليل عدد الفروع
+  actions.sort((a,b) =>
+    actionScore(state,b,computerPlayer) -
+    actionScore(state,a,computerPlayer)
+  );
+
+  // البحث العميق يستخدم مجموعة مرشحة لتقليل الحسابات
+  if(actions.length > 13) actions = actions.slice(0,13);
+
+  const maximizing = state.turn === computerPlayer;
+
+  if(maximizing) {
+    let best = -Infinity;
+
+    for(const action of actions) {
+      const next = transition(state,action);
+      const value = minimax(
+        next,depth-1,alpha,beta,computerPlayer
+      );
+
+      best = Math.max(best,value);
+      alpha = Math.max(alpha,best);
+
+      if(beta <= alpha) break;
+    }
+
+    return best;
+  } else {
+    let best = Infinity;
+
+    for(const action of actions) {
+      const next = transition(state,action);
+      const value = minimax(
+        next,depth-1,alpha,beta,computerPlayer
+      );
+
+      best = Math.min(best,value);
+      beta = Math.min(beta,best);
+
+      if(beta <= alpha) break;
+    }
+
+    return best;
+  }
+}
+
+function chooseComputerAction() {
+  const state = {
+    board:board.slice(),
+    turn,
+    first:firstMove
+  };
+
+  let actions = getActions(state);
+
+  if(!actions.length) return null;
+
+  if(difficulty === "easy") {
+    return actions[Math.floor(Math.random()*actions.length)];
+  }
+
+  if(difficulty === "medium") {
+    let best = -Infinity;
+    let choices = [];
+
+    for(const action of actions) {
+      const next = transition(state,action);
+      let score = evaluate(next,1);
+
+      if(action.type === "move") {
+        const captures = getCaptures(
+          next.board,
+          action.from,
+          action.to,
+          1
+        );
+
+        score += captures.length * 80;
+      }
+
+      score += Math.random()*5;
+
+      if(score > best) {
+        best = score;
+        choices = [action];
+      } else if(score === best) {
+        choices.push(action);
+      }
+    }
+
+    return choices[Math.floor(Math.random()*choices.length)];
+  }
+
+  // الصعب: بحث minimax مع Alpha-Beta
+  let best = -Infinity;
+  let bestActions = [];
+  const depth = 3;
+
+  actions.sort((a,b) =>
+    actionScore(state,b,1)-actionScore(state,a,1)
+  );
+
+  if(actions.length > 16) actions = actions.slice(0,16);
+
+  for(const action of actions) {
+    const next = transition(state,action);
+
+    const value = minimax(
+      next,
+      depth-1,
+      -Infinity,
+      Infinity,
+      1
+    );
+
+    if(value > best) {
+      best = value;
+      bestActions = [action];
+    } else if(value === best) {
+      bestActions.push(action);
+    }
+  }
+
+  return bestActions[
+    Math.floor(Math.random()*bestActions.length)
+  ];
+}
+
+function computerPlace() {
+  if(gameOver || !isComputerTurn() || phase !== "placing") {
+    busy = false;
+    return;
+  }
+
+  const empty = [];
+
+  for(let i=0;i<TOTAL;i++) {
+    if(i !== CENTER && board[i] === EMPTY) {
+      empty.push(i);
+    }
+  }
+
+  if(!empty.length) return;
+
+  let chosen = empty[Math.floor(Math.random()*empty.length)];
+
+  if(difficulty !== "easy") {
+    // يحاول الكمبيوتر توزيع القشاطات بشكل يقلل الفراغات
+    let best = -Infinity;
+
+    for(const i of empty) {
+      let score = Math.random()*3;
+
+      for(const [dr,dc] of DIRECTIONS) {
+        const n = neighbor(i,dr,dc);
+        if(n >= 0 && board[n] === 1) score += 2;
+      }
+
+      if(score > best) {
+        best = score;
+        chosen = i;
+      }
+    }
+  }
+
+  board[chosen] = 1;
+  placed[1]++;
+  turn = 0;
+
+  if(placed[0] === 24 && placed[1] === 24) {
+    phase = "playing";
+    firstMove = true;
+    turn = 0;
+    render();
+    setStatus("اكتمل الرص! أول حركة للَبِن إلى الخانة الوسطى.");
+    busy = false;
+    return;
+  }
+
+  busy = false;
+  render();
+  updateTurnStatus();
+}
+
+function computerRemove() {
+  if(gameOver || !isComputerTurn() || !removalMode) {
+    busy = false;
+    return;
+  }
+
+  const targets = getRemovalTargets(board,turn);
+
+  if(!targets.length) {
+    finishGame(0);
+    return;
+  }
+
+  // إزالة قشاط يفتح أكبر عدد من الحركات قدر الإمكان
+  let chosen = targets[0];
+  let best = -Infinity;
+
+  for(const target of targets) {
+    const copy = board.slice();
+    copy[target] = EMPTY;
+
+    const score = mobility(copy,turn,false);
+    const adjusted = score + Math.random()*0.2;
+
+    if(adjusted > best) {
+      best = adjusted;
+      chosen = target;
+    }
+  }
+
+  board[chosen] = EMPTY;
+  removalMode = false;
+  busy = false;
+
+  if(checkVictory()) return;
+
+  if(checkBlocked()) return;
+
+  render();
+  updateTurnStatus();
+  scheduleComputer();
+}
+
+function computerMove() {
+  if(gameOver || !isComputerTurn() || phase !== "playing") {
+    busy = false;
+    return;
+  }
+
+  const action = chooseComputerAction();
+
+  if(!action) {
+    busy = false;
+    if(checkBlocked()) return;
+    switchTurn();
+    return;
+  }
+
+  if(action.type === "remove") {
+    computerRemove();
+    return;
+  }
+
+  const result = applyMove(
+    board,
+    action,
+    turn
+  );
+
+  board = result.board;
+
+  render();
+
+  if(checkVictory()) return;
+
+  afterMove(result.captured);
+
+  busy = false;
+}
+
+function scheduleComputer() {
+  clearTimeout(aiTimer);
+
+  if(gameOver || !isComputerTurn()) {
+    busy = false;
+    return;
+  }
+
+  busy = true;
+
+  aiTimer = setTimeout(() => {
+    if(gameOver || !isComputerTurn()) {
+      busy = false;
+      return;
+    }
+
+    if(phase === "placing") {
+      computerPlace();
+      scheduleComputer();
+      return;
+    }
+
+    if(removalMode) {
+      computerRemove();
+      return;
+    }
+
+    computerMove();
+  },450);
+}
+
+/* ==========================================
+   إعداد المباراة
+   ========================================== */
+
+function newGame() {
+  clearTimeout(aiTimer);
+
+  board = Array(TOTAL).fill(EMPTY);
+  turn = 0;
+  placed = [0,0];
+  phase = "placing";
+  selected = -1;
+  firstMove = true;
+  extraTurn = false;
+  removalMode = false;
+  gameOver = false;
+  busy = false;
+  hints = [];
+  lastCapture = 0;
+
+  document.getElementById("modal").classList.add("hidden");
+
+  render();
+  updateTurnStatus();
+  scheduleComputer();
+}
+
+document.getElementById("computerMode").addEventListener("click",() => {
+  mode = "computer";
+
+  document.getElementById("computerMode").classList.add("active");
+  document.getElementById("twoMode").classList.remove("active");
+  document.getElementById("levels").classList.remove("hidden");
+
+  newGame();
+});
+
+document.getElementById("twoMode").addEventListener("click",() => {
+  mode = "two";
+
+  document.getElementById("twoMode").classList.add("active");
+  document.getElementById("computerMode").classList.remove("active");
+  document.getElementById("levels").classList.add("hidden");
+
+  newGame();
+});
+
+document.querySelectorAll(".level-btn").forEach(button => {
+  button.addEventListener("click",() => {
+    difficulty = button.dataset.level;
+
+    document.querySelectorAll(".level-btn").forEach(b => {
+      b.classList.toggle("active",b === button);
+    });
+
+    newGame();
+  });
+});
+
+document.getElementById("restart").addEventListener("click",() => {
+  if(confirm("هل تريد بدء مباراة جديدة؟")) {
+    newGame();
+  }
+});
+
+document.getElementById("playAgain").addEventListener("click",newGame);
+
+document.getElementById("closeModal").addEventListener("click",() => {
+  document.getElementById("modal").classList.add("hidden");
+});
+
+document.getElementById("rulesBtn").addEventListener("click",() => {
+  document.getElementById("modalTitle").textContent = "قواعد السبعاوية";
+  document.getElementById("modalText").textContent =
+    "رقعة ٧×٧، لكل لاعب ٢٤ قشاطًا. " +
+    "الرص بالتبادل مع ترك الوسط فارغًا. " +
+    "أول حركة إلى الوسط. الحركة خانة واحدة أفقيًا أو رأسيًا. " +
+    "تأكل قشاط الخصم إذا حاصرته بين قشاطين لك على نفس الخط. " +
+    "الأكل يعطي حركة إضافية. إذا لم تجد حركة، أزل قشاطًا من الخصم. " +
+    "الفائز من يأكل جميع قشاطات الخصم.";
+
+  document.getElementById("playAgain").classList.add("hidden");
+  document.getElementById("closeModal").textContent = "فهمت";
+  document.getElementById("modal").classList.remove("hidden");
+});
+
+document.getElementById("closeModal").addEventListener("click",() => {
+  document.getElementById("playAgain").classList.remove("hidden");
+  document.getElementById("closeModal").textContent = "إغلاق";
+});
+
+/* بدء اللعبة */
+newGame();
+
+</script>
+<script>if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("./sw.js").catch(function(){});});}</script>
+</body>
+</html>
