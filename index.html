@@ -270,6 +270,59 @@ h1 {
   .panel {padding:9px}
   .cell {border-width:1px}
 }
+/* إبراز نقلة الكمبيوتر قبل تنفيذها */
+.cell.ai-target {
+  background:linear-gradient(135deg,#f5dc72,#e8a92e)!important;
+  box-shadow:
+    inset 0 0 0 4px #fff2a3,
+    0 0 12px #ffd45c;
+  animation:aiTargetPulse .65s ease-in-out infinite alternate;
+  z-index:2;
+}
+
+.piece.ai-piece-glow {
+  filter:brightness(1.65);
+  box-shadow:
+    0 0 5px #fff,
+    0 0 13px #ffd45c,
+    0 0 22px #ffb52e,
+    inset -3px -4px 5px #0006,
+    inset 2px 2px 4px #ffffff88;
+  animation:aiPiecePulse .55s ease-in-out infinite alternate;
+}
+
+@keyframes aiTargetPulse {
+  from {
+    filter:brightness(1);
+  }
+  to {
+    filter:brightness(1.3);
+  }
+}
+
+@keyframes aiPiecePulse {
+  from {
+    transform:scale(1);
+  }
+  to {
+    transform:scale(1.09);
+  }
+}
+
+/* القشاط المتحرك أثناء نقلة الكمبيوتر */
+.ai-flight {
+  position:fixed!important;
+  z-index:10000!important;
+  pointer-events:none!important;
+  margin:0!important;
+  transform-origin:center center;
+  will-change:transform;
+}
+2) إضافات JavaScript
+
+أولًا: متغير حالة نقلة الكمبيوتر
+
+ابحث عن:
 </style>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-192.png">
@@ -388,6 +441,9 @@ let busy = false;
 let hints = [];
 let lastCapture = 0;
 let aiTimer = null;
+
+/* حالة عرض نقلة الكمبيوتر */
+let aiPreview = null;
 
 /* ==========================================
    نظام الأصوات - Web Audio API
@@ -760,6 +816,191 @@ function render() {
   updateScores();
 }
 
+/*
+*/
+
+function paintComputerPreview() {
+  if(!aiPreview) return;
+
+  const cells = boardElement.children;
+
+  const fromCell = cells[aiPreview.from];
+  const toCell = cells[aiPreview.to];
+
+  if(!fromCell || !toCell) return;
+
+  fromCell.classList.add("ai-source");
+
+  toCell.classList.add("ai-target");
+
+  const piece = fromCell.querySelector(".piece");
+
+  if(piece) {
+    piece.classList.add("ai-piece-glow");
+  }
+}
+
+/*
+*/
+
+function showComputerMove(action) {
+  if(gameOver || !isComputerTurn()) return;
+
+  aiPreview = {
+    from:action.from,
+    to:action.to
+  };
+
+  render();
+  paintComputerPreview();
+
+  aiTimer = setTimeout(() => {
+    aiTimer = null;
+
+    if(gameOver || !isComputerTurn()) {
+      aiPreview = null;
+      render();
+      busy = false;
+      return;
+    }
+
+    animateComputerMove(action);
+
+  },550);
+}
+
+
+
+/*
+*/
+
+function animateComputerMove(action) {
+  if(gameOver || !isComputerTurn()) {
+    aiPreview = null;
+    render();
+    busy = false;
+    return;
+  }
+
+  const cells = boardElement.children;
+
+  const fromCell = cells[action.from];
+  const toCell = cells[action.to];
+
+  if(!fromCell || !toCell || board[action.from] !== turn) {
+    aiPreview = null;
+    render();
+    busy = false;
+    return;
+  }
+
+  const originalPiece = fromCell.querySelector(".piece");
+
+  if(!originalPiece) {
+    aiPreview = null;
+    render();
+    busy = false;
+    return;
+  }
+
+  const sourceRect = originalPiece.getBoundingClientRect();
+  const targetRect = toCell.getBoundingClientRect();
+
+  const movingPiece = document.createElement("span");
+
+  movingPiece.className =
+    "piece " +
+    (turn === 0 ? "light" : "dark") +
+    " ai-flight";
+
+  movingPiece.style.left = sourceRect.left + "px";
+  movingPiece.style.top = sourceRect.top + "px";
+  movingPiece.style.width = sourceRect.width + "px";
+  movingPiece.style.height = sourceRect.height + "px";
+
+  document.body.appendChild(movingPiece);
+
+  originalPiece.style.opacity = "0";
+
+  const deltaX =
+    targetRect.left + targetRect.width / 2 -
+    (sourceRect.left + sourceRect.width / 2);
+
+  const deltaY =
+    targetRect.top + targetRect.height / 2 -
+    (sourceRect.top + sourceRect.height / 2);
+
+  const animation = movingPiece.animate(
+    [
+      {
+        transform:"translate(0px,0px) scale(1)"
+      },
+      {
+        transform:
+          "translate(" + deltaX + "px," +
+          deltaY + "px) scale(1.04)"
+      }
+    ],
+    {
+      duration:500,
+      easing:"ease-in-out",
+      fill:"forwards"
+    }
+  );
+
+  animation.onfinish = () => {
+    movingPiece.remove();
+
+    aiPreview = null;
+
+    const capturedPositions = getCapturedPositions(
+      action.from,
+      action.to,
+      turn
+    );
+
+    const result = applyMove(
+      board,
+      action,
+      turn
+    );
+
+    board = result.board;
+
+    if(result.captured > 0) {
+      addCaptureFades(
+        capturedPositions,
+        opponent(turn)
+      );
+
+      playCaptureSound();
+
+    } else {
+      playMoveSound();
+    }
+
+    render();
+
+    if(checkVictory()) return;
+
+    afterMove(result.captured);
+  };
+
+  animation.oncancel = () => {
+    movingPiece.remove();
+
+    aiPreview = null;
+
+    render();
+
+    busy = false;
+  };
+}
+
+
+
+
+
 function setStatus(message) {
   statusElement.textContent = message;
 }
@@ -952,19 +1193,27 @@ function checkBlocked() {
 
   if(isComputerTurn()) {
     busy = true;
+
     render();
-    setStatus("الكمبيوتر مقفول — بيختار قشاطًا لفتـح الطريق...");
-    aiTimer = setTimeout(computerRemove,450);
+
+    setStatus(
+      "الكمبيوتر مقفول — بيختار قشاطًا لفتح الطريق..."
+    );
+
+    scheduleComputer();
+
   } else {
     setStatus(
       playerName(turn) +
-      " مقفول! اضغط على أي قشاط للمحروق/اللَبِن من الخصم لإزالته."
+      " مقفول! اضغط على أي قشاط من الخصم لإزالته."
     );
+
     render();
   }
 
   return true;
 }
+
 
 function switchTurn() {
   turn = opponent(turn);
@@ -1514,7 +1763,9 @@ function computerMove() {
 
   if(!action) {
     busy = false;
+
     if(checkBlocked()) return;
+
     switchTurn();
     return;
   }
@@ -1525,38 +1776,11 @@ function computerMove() {
   }
 
   /*
-    حساب مواقع الأكل قبل تطبيق الحركة،
-    تمامًا مثل حركة اللاعب البشري.
   */
-  const capturedPositions = getCapturedPositions(
-    action.from,
-    action.to,
-    turn
-  );
 
-  const result = applyMove(
-    board,
-    action,
-    turn
-  );
-
-  board = result.board;
-
-  if(result.captured > 0) {
-    addCaptureFades(capturedPositions,opponent(turn));
-    playCaptureSound();
-  } else {
-    playMoveSound();
-  }
-
-  render();
-
-  if(checkVictory()) return;
-
-  afterMove(result.captured);
-
-  busy = false;
+  showComputerMove(action);
 }
+
 
 function scheduleComputer() {
   clearTimeout(aiTimer);
@@ -1568,15 +1792,35 @@ function scheduleComputer() {
 
   busy = true;
 
+  /*
+  */
+
+  if(phase === "placing") {
+    aiTimer = setTimeout(() => {
+      aiTimer = null;
+
+      if(gameOver || !isComputerTurn()) {
+        busy = false;
+        return;
+      }
+
+      computerPlace();
+
+      scheduleComputer();
+
+    },450);
+
+    return;
+  }
+
+  /*
+  */
+
   aiTimer = setTimeout(() => {
+    aiTimer = null;
+
     if(gameOver || !isComputerTurn()) {
       busy = false;
-      return;
-    }
-
-    if(phase === "placing") {
-      computerPlace();
-      scheduleComputer();
       return;
     }
 
@@ -1586,8 +1830,11 @@ function scheduleComputer() {
     }
 
     computerMove();
-  },450);
+
+  },0);
 }
+
+
 
 /* ==========================================
    إعداد المباراة
@@ -1611,6 +1858,7 @@ function newGame() {
   busy = false;
   hints = [];
   lastCapture = 0;
+  aiPreview = null;
 
   document.getElementById("modal").classList.add("hidden");
 
