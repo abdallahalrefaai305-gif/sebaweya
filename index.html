@@ -177,6 +177,31 @@ h1 {
   background:radial-gradient(circle at 35% 25%,#8b6042,#3b251c 55%,#1b110e);
   border-color:#ad8060;
 }
+
+/* أنيميشن اختفاء القشاط المأكول */
+.piece.fading {
+  position:absolute;
+  z-index:3;
+  width:75%;
+  height:75%;
+  pointer-events:none;
+  animation:pieceFadeOut 500ms ease-out forwards;
+  animation-fill-mode:both;
+  transform-origin:center center;
+  will-change:opacity,transform;
+}
+
+@keyframes pieceFadeOut {
+  0% {
+    opacity:1;
+    transform:scale(1);
+  }
+  100% {
+    opacity:0;
+    transform:scale(.72);
+  }
+}
+
 .actions {
   display:flex;
   gap:8px;
@@ -194,6 +219,18 @@ h1 {
 }
 .action-btn.primary {background:#a36b36;border-color:#edc27b}
 .action-btn:active,.mode-btn:active {transform:scale(.97)}
+
+.sound-btn {
+  flex:0 0 auto;
+  min-width:105px;
+  background:#365039;
+  border-color:#789b6b;
+}
+.sound-btn.muted {
+  background:#49352b;
+  border-color:#96715a;
+}
+
 .help {
   color:#d6bd9a;
   font-size:12px;
@@ -225,6 +262,7 @@ h1 {
 .modal h2 {color:#f2cd8b;margin:0 0 12px}
 .modal p {line-height:1.9;color:#f1ddbf;font-size:14px}
 .modal button {width:100%;margin-top:9px}
+
 @media(max-width:370px) {
   .app {padding:8px}
   h1 {font-size:27px}
@@ -285,6 +323,12 @@ h1 {
   <button class="action-btn" id="rulesBtn">📜 القواعد</button>
 </div>
 
+<div class="actions" style="margin-top:8px">
+  <button class="action-btn sound-btn" id="soundToggle" type="button" aria-pressed="true">
+    🔊 الصوت: تشغيل
+  </button>
+</div>
+
 <div class="panel help">
   <strong>طريقة اللعب:</strong><br>
   ١- كل لاعب يرص ٢٤ قشاط بالتبادل.<br>
@@ -327,6 +371,7 @@ const boardElement = document.getElementById("board");
 const statusElement = document.getElementById("status");
 const count0Element = document.getElementById("count0");
 const count1Element = document.getElementById("count1");
+const soundToggleButton = document.getElementById("soundToggle");
 
 let board = Array(TOTAL).fill(EMPTY);
 let turn = 0;
@@ -343,6 +388,258 @@ let busy = false;
 let hints = [];
 let lastCapture = 0;
 let aiTimer = null;
+
+/* ==========================================
+   نظام الأصوات - Web Audio API
+   ========================================== */
+
+const SOUND_STORAGE_KEY = "sab3aweya_sound_enabled";
+
+let soundEnabled = true;
+let audioContext = null;
+let audioUnlocked = false;
+
+/* استرجاع اختيار الصوت المحفوظ */
+try {
+  const savedSound = localStorage.getItem(SOUND_STORAGE_KEY);
+
+  if(savedSound !== null) {
+    soundEnabled = savedSound === "true";
+  }
+} catch(error) {
+  soundEnabled = true;
+}
+
+/* تحديث زر الصوت */
+function updateSoundButton() {
+  soundToggleButton.textContent = soundEnabled
+    ? "🔊 الصوت: تشغيل"
+    : "🔇 الصوت: مكتوم";
+
+  soundToggleButton.classList.toggle("muted",!soundEnabled);
+  soundToggleButton.setAttribute(
+    "aria-pressed",
+    soundEnabled ? "true" : "false"
+  );
+}
+
+/* إنشاء AudioContext بعد أول تفاعل */
+function unlockAudio() {
+  if(audioUnlocked) {
+    if(audioContext && audioContext.state === "suspended") {
+      audioContext.resume().catch(() => {});
+    }
+    return;
+  }
+
+  audioUnlocked = true;
+
+  const AudioContextClass =
+    window.AudioContext || window.webkitAudioContext;
+
+  if(!AudioContextClass) return;
+
+  try {
+    audioContext = new AudioContextClass();
+
+    if(audioContext.state === "suspended") {
+      audioContext.resume().catch(() => {});
+    }
+  } catch(error) {
+    audioContext = null;
+  }
+}
+
+/* أول لمسة أو نقرة تتيح تشغيل الصوت */
+document.addEventListener("pointerdown",unlockAudio,{
+  once:true,
+  passive:true
+});
+
+/*
+  توليد نغمة قصيرة باستخدام مذبذب صوتي.
+  لا يتم انتظار الصوت ولا يتوقف تنفيذ الحركة.
+*/
+function playTone(frequency,duration,type,volume,startOffset) {
+  if(!soundEnabled || !audioContext) return;
+
+  if(audioContext.state === "suspended") {
+    audioContext.resume().catch(() => {});
+  }
+
+  if(audioContext.state !== "running") return;
+
+  try {
+    const now = audioContext.currentTime;
+    const start = now + (startOffset || 0);
+    const end = start + duration;
+
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+
+    oscillator.type = type || "sine";
+    oscillator.frequency.setValueAtTime(frequency,start);
+
+    gain.gain.setValueAtTime(0.0001,start);
+    gain.gain.exponentialRampToValueAtTime(
+      Math.max(volume || 0.08,0.0002),
+      start + Math.min(0.015,duration/4)
+    );
+
+    gain.gain.exponentialRampToValueAtTime(0.0001,end);
+
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+
+    oscillator.start(start);
+    oscillator.stop(end + 0.015);
+
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      gain.disconnect();
+    };
+  } catch(error) {
+    // لا تؤثر أخطاء الصوت على منطق اللعبة.
+  }
+}
+
+/* صوت الحركة */
+function playMoveSound() {
+  playTone(440,0.085,"sine",0.055,0);
+  playTone(560,0.065,"sine",0.035,0.035);
+}
+
+/* صوت الأكل - مختلف وأوضح من صوت الحركة */
+function playCaptureSound() {
+  playTone(220,0.12,"triangle",0.09,0);
+  playTone(165,0.15,"triangle",0.085,0.075);
+  playTone(110,0.12,"sine",0.065,0.15);
+}
+
+/* صوت الفوز */
+function playVictorySound() {
+  playTone(523.25,0.19,"sine",0.075,0);
+  playTone(659.25,0.19,"sine",0.075,0.16);
+  playTone(783.99,0.22,"sine",0.08,0.32);
+  playTone(1046.5,0.38,"sine",0.085,0.51);
+}
+
+/* تبديل حالة الصوت وحفظها */
+soundToggleButton.addEventListener("click",() => {
+  unlockAudio();
+
+  soundEnabled = !soundEnabled;
+
+  try {
+    localStorage.setItem(
+      SOUND_STORAGE_KEY,
+      String(soundEnabled)
+    );
+  } catch(error) {
+    // يستمر الزر في العمل حتى لو تعذر التخزين.
+  }
+
+  updateSoundButton();
+});
+
+/* ==========================================
+   نظام تبهيت القشاطات المأكولة
+   ========================================== */
+
+/*
+  القشاط يُحذف فورًا من board ومن العدادات والمنطق.
+  يحتفظ هذا النظام بنسخة بصرية مؤقتة فقط.
+
+  تخزين وقت بداية الأنيميشن يجعل إعادة render()
+  لا تعيد تشغيل الأنيميشن من البداية.
+*/
+
+const FADE_DURATION = 500;
+const fadingPieces = new Map();
+
+let fadeAnimationFrame = null;
+let nextFadeId = 1;
+
+/*
+  إضافة القشاطات المأكولة إلى قائمة التبهيت.
+  player هو لون القشاط قبل إزالته.
+*/
+function addCaptureFades(targets,player) {
+  if(!targets || targets.length === 0) return;
+
+  const now = performance.now();
+
+  for(const target of targets) {
+    const id = nextFadeId++;
+
+    fadingPieces.set(id,{
+      id,
+      index:target,
+      player,
+      start:now
+    });
+  }
+
+  render();
+
+  if(fadeAnimationFrame === null) {
+    fadeAnimationFrame = requestAnimationFrame(updateFadingPieces);
+  }
+}
+
+/*
+  تنظيف الأنيميشن بعد 500 مللي ثانية.
+  لا يتأثر هذا المؤقت بإعادة رسم الرقعة.
+*/
+function updateFadingPieces() {
+  fadeAnimationFrame = null;
+
+  const now = performance.now();
+  let changed = false;
+
+  for(const [id,piece] of fadingPieces) {
+    if(now - piece.start >= FADE_DURATION) {
+      fadingPieces.delete(id);
+      changed = true;
+    }
+  }
+
+  if(changed) {
+    render();
+  }
+
+  if(fadingPieces.size > 0) {
+    fadeAnimationFrame = requestAnimationFrame(updateFadingPieces);
+  }
+}
+
+/* إلغاء الأنيميشن عند بدء مباراة جديدة */
+function clearFadeAnimations() {
+  if(fadeAnimationFrame !== null) {
+    cancelAnimationFrame(fadeAnimationFrame);
+    fadeAnimationFrame = null;
+  }
+
+  fadingPieces.clear();
+}
+
+/*
+  تجهيز مواقع القشاطات المأكولة قبل تطبيق الحركة.
+  نستخدم نفس شروط الأكل الأصلية دون تغييرها.
+*/
+function getCapturedPositions(from,to,player) {
+  const preview = board.slice();
+
+  preview[from] = EMPTY;
+  preview[to] = player;
+
+  return getCaptures(
+    preview,
+    from,
+    to,
+    player
+  );
+}
 
 const DIRECTIONS = [
   [-1,0],
@@ -404,6 +701,10 @@ function opponent(p) {
   return 1-p;
 }
 
+/* ==========================================
+   رسم الرقعة
+   ========================================== */
+
 function render() {
   boardElement.innerHTML = "";
 
@@ -417,11 +718,39 @@ function render() {
     if(i === selected) cell.classList.add("selected");
     if(hints.includes(i)) cell.classList.add("hint");
 
+    /* القشاط الموجود حاليًا */
     if(board[i] !== EMPTY) {
       const piece = document.createElement("span");
+
       piece.className = "piece " +
         (board[i] === 0 ? "light" : "dark");
+
       cell.appendChild(piece);
+    }
+
+    /*
+      عرض القشاطات المأكولة مؤقتًا.
+      نحسب الزمن المنقضي ونضع تأخيرًا سالبًا
+      حتى تستكمل الحركة من نفس اللحظة بعد إعادة الرسم.
+    */
+    const now = performance.now();
+
+    for(const fading of fadingPieces.values()) {
+      if(fading.index !== i) continue;
+
+      const elapsed = now - fading.start;
+
+      if(elapsed >= FADE_DURATION) continue;
+
+      const fadingElement = document.createElement("span");
+
+      fadingElement.className = "piece fading " +
+        (fading.player === 0 ? "light" : "dark");
+
+      fadingElement.style.animationDelay =
+        "-" + Math.max(0,elapsed) + "ms";
+
+      cell.appendChild(fadingElement);
     }
 
     cell.addEventListener("click",() => handleCell(i));
@@ -559,6 +888,8 @@ function finishGame(winner) {
   clearSelection();
   render();
 
+  playVictorySound();
+
   const title = "🏆 فاز " + playerName(winner) + "!";
   const text =
     "مبروك! " + playerName(winner) +
@@ -682,6 +1013,16 @@ function makeMove(from,to) {
   const valid = legalDestinations(board,from,turn,firstMove);
   if(!valid.includes(to)) return;
 
+  /*
+    تحديد القشاطات المأكولة قبل تعديل الرقعة،
+    حتى نحتفظ بلونها ومواقعها للأنيميشن.
+  */
+  const capturedPositions = getCapturedPositions(
+    from,
+    to,
+    turn
+  );
+
   const result = applyMove(
     board,
     {type:"move",from,to},
@@ -689,6 +1030,14 @@ function makeMove(from,to) {
   );
 
   board = result.board;
+
+  if(result.captured > 0) {
+    addCaptureFades(capturedPositions,opponent(turn));
+    playCaptureSound();
+  } else {
+    playMoveSound();
+  }
+
   clearSelection();
   render();
 
@@ -727,9 +1076,15 @@ function placePiece(i) {
 function removeEnemyPiece(i) {
   if(board[i] !== opponent(turn)) return;
 
+  const removedPlayer = board[i];
+
   board[i] = EMPTY;
   removalMode = false;
   clearSelection();
+
+  addCaptureFades([i],removedPlayer);
+  playCaptureSound();
+
   render();
 
   if(checkVictory()) return;
@@ -1131,9 +1486,14 @@ function computerRemove() {
     }
   }
 
+  const removedPlayer = board[chosen];
+
   board[chosen] = EMPTY;
   removalMode = false;
   busy = false;
+
+  addCaptureFades([chosen],removedPlayer);
+  playCaptureSound();
 
   if(checkVictory()) return;
 
@@ -1164,6 +1524,16 @@ function computerMove() {
     return;
   }
 
+  /*
+    حساب مواقع الأكل قبل تطبيق الحركة،
+    تمامًا مثل حركة اللاعب البشري.
+  */
+  const capturedPositions = getCapturedPositions(
+    action.from,
+    action.to,
+    turn
+  );
+
   const result = applyMove(
     board,
     action,
@@ -1171,6 +1541,13 @@ function computerMove() {
   );
 
   board = result.board;
+
+  if(result.captured > 0) {
+    addCaptureFades(capturedPositions,opponent(turn));
+    playCaptureSound();
+  } else {
+    playMoveSound();
+  }
 
   render();
 
@@ -1218,6 +1595,9 @@ function scheduleComputer() {
 
 function newGame() {
   clearTimeout(aiTimer);
+
+  /* إيقاف أي أنيميشن من المباراة السابقة */
+  clearFadeAnimations();
 
   board = Array(TOTAL).fill(EMPTY);
   turn = 0;
@@ -1302,6 +1682,9 @@ document.getElementById("closeModal").addEventListener("click",() => {
   document.getElementById("playAgain").classList.remove("hidden");
   document.getElementById("closeModal").textContent = "إغلاق";
 });
+
+/* تهيئة زر الصوت حسب الاختيار المحفوظ */
+updateSoundButton();
 
 /* بدء اللعبة */
 newGame();
