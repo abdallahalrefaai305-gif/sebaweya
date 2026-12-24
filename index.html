@@ -452,6 +452,15 @@ h1 {
     </div>
     <div id="onlineConnection" class="connection hidden">🌐 متصل بالغرفة</div>
     <div id="roomCodeDisplay" class="connection hidden"></div>
+
+    <div id="voiceBar" class="voice-bar hidden">
+      <button id="micBtn" class="mic-btn" type="button" aria-pressed="false">🎤 شغّل الصوت</button>
+      <span id="voiceStatus" class="voice-status">الصوت مقفول</span>
+      <span id="speakMine" class="speak-pill hidden">🎙️ بتتكلم</span>
+      <span id="speakTheirs" class="speak-pill hidden">🔊 الخصم بيتكلم</span>
+    </div>
+
+    <audio id="remoteAudio" autoplay playsinline></audio>
   </div>
 
   <div class="scores">
@@ -496,6 +505,15 @@ h1 {
 
 <div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية</div>
 </div>
+
+<style>
+  .voice-bar{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin:8px 0;font-size:14px}
+  .mic-btn{background:#5b3a1e;color:#f6e7c8;border:1px solid #8a6a44;border-radius:14px;padding:8px 14px;font-size:14px;font-family:inherit;cursor:pointer}
+  .mic-btn[aria-pressed="true"]{background:#2e7d32;border-color:#43a047;color:#fff}
+  .voice-status{color:#d9c7a3;font-size:13px}
+  .voice-status.bad{color:#ff8a80}
+  .speak-pill{background:#2e7d32;color:#fff;border-radius:12px;padding:2px 8px;font-size:12px}
+</style>
 
 <div class="modal-backdrop hidden" id="modal">
   <div class="modal">
@@ -1270,6 +1288,7 @@ async function pollRoom() {
     // إعلان الاتصال مرة واحدة لكل غرفة، بدل ما نكتب نفس الرسالة كل ثانية.
     if (window.joinAnnouncedForRoom !== roomCode) {
       window.joinAnnouncedForRoom = roomCode;
+      showVoiceBar();
       setStatus(
         localPlayer === 0
           ? "تم اتصال اللاعب الثاني! ابدأوا رص القشاط."
@@ -1327,6 +1346,9 @@ async function pollRoom() {
       setStatus("رجع الاتصال — المباراة مستمرة.");
       updateTurnStatus();
     }
+
+    // إشارات الصوت (WebRTC) بتتقرأ مع نفس دورة الفحص.
+    pollVoiceSignals();
 
   } catch (error) {
     // إعادة المحاولة في دورة polling التالية.
@@ -3314,6 +3336,319 @@ document.addEventListener("visibilitychange", () => {
     pollRoom();
   }
 });
+
+/* ==========================================
+   الشات الصوتي (WebRTC)
+   ========================================== */
+
+const SIGNALS_URL = SUPABASE_URL + "/rest/v1/voice_signals";
+
+const ICE_SERVERS = [
+  { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+  {
+    urls: [
+      "turn:openrelay.metered.ca:80",
+      "turn:openrelay.metered.ca:443",
+      "turns:openrelay.metered.ca:443"
+    ],
+    username: "openrelayproject",
+    credential: "openrelayproject"
+  }
+];
+
+let voicePC = null;
+let voiceLocalStream = null;
+let voiceRemoteStream = null;
+let voiceActive = false;
+let voiceConnected = false;
+let voiceLastSignalId = 0;
+let voiceConnectTimer = null;
+let voiceAudioCtx = null;
+let voiceMeters = [];
+let voiceIceQueue = [];
+
+function setVoiceStatus(text, bad) {
+  const el = document.getElementById("voiceStatus");
+  if(!el) return;
+  el.textContent = text;
+  el.classList.toggle("bad", !!bad);
+}
+
+function showVoiceBar() {
+  const bar = document.getElementById("voiceBar");
+  if(bar) bar.classList.remove("hidden");
+}
+
+async function sendVoiceSignal(kind, payload) {
+  if(!online || !roomCode) return;
+
+  try {
+    await apiFetch(SIGNALS_URL, {
+      method: "POST",
+      headers: { "Prefer": "return=representation" },
+      body: JSON.stringify({
+        code: roomCode,
+        sender: localPlayer,
+        kind: kind,
+        payload: payload || {},
+        created_at: Date.now()
+      })
+    });
+  } catch(error) {}
+}
+
+function makeMeter(stream, elementId) {
+  try {
+    if(!voiceAudioCtx) {
+      voiceAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+
+    if(voiceAudioCtx.state === "suspended") {
+      voiceAudioCtx.resume().catch(function(){});
+    }
+
+    const source = voiceAudioCtx.createMediaStreamSource(stream);
+    const analyser = voiceAudioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    const el = document.getElementById(elementId);
+
+    const timer = setInterval(() => {
+      analyser.getByteTimeDomainData(data);
+
+      let sum = 0;
+      for(let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128;
+        sum += v * v;
+      }
+
+      const rms = Math.sqrt(sum / data.length);
+      window.voiceRms = rms;
+      if(el) el.classList.toggle("hidden", rms < 0.005);
+    }, 250);
+
+    voiceMeters.push(timer);
+  } catch(error) {}
+}
+
+function makeVoicePC() {
+  if(voicePC) return voicePC;
+
+  voicePC = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+
+  voicePC.onicecandidate = (event) => {
+    if(event.candidate) {
+      sendVoiceSignal("ice", { candidate: event.candidate.toJSON() });
+    }
+  };
+
+  voicePC.ontrack = (event) => {
+    voiceRemoteStream = event.streams[0];
+
+    const audio = document.getElementById("remoteAudio");
+    if(audio) {
+      audio.srcObject = voiceRemoteStream;
+      audio.play().catch(function(){});
+    }
+
+    makeMeter(voiceRemoteStream, "speakTheirs");
+  };
+
+  voicePC.onconnectionstatechange = () => {
+    if(!voicePC) return;
+
+    const state = voicePC.connectionState;
+
+    if(state === "connected") {
+      voiceConnected = true;
+      clearTimeout(voiceConnectTimer);
+      setVoiceStatus("الصوت شغال ✅");
+    } else if(state === "failed" || state === "disconnected" || state === "closed") {
+      voiceConnected = false;
+      if(voiceActive) {
+        setVoiceStatus("الصوت مش شغال — المباراة مستمرة", true);
+      }
+    }
+  };
+
+  return voicePC;
+}
+
+async function startVoice() {
+  if(voiceActive) return;
+
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setVoiceStatus("المتصفح ده مش بيدعم المايك", true);
+    return;
+  }
+
+  try {
+    voiceLocalStream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: false
+    });
+  } catch(error) {
+    setVoiceStatus("مش قادر أوصل للمايك — المباراة مستمرة", true);
+    return;
+  }
+
+  voiceActive = true;
+
+  const btn = document.getElementById("micBtn");
+  if(btn) {
+    btn.textContent = "🔇 اقفل الصوت";
+    btn.setAttribute("aria-pressed", "true");
+  }
+
+  setVoiceStatus("جاري توصيل الصوت...");
+
+  const pc = makeVoicePC();
+  voiceLocalStream.getTracks().forEach((track) => pc.addTrack(track, voiceLocalStream));
+  makeMeter(voiceLocalStream, "speakMine");
+
+  clearTimeout(voiceConnectTimer);
+  voiceConnectTimer = setTimeout(() => {
+    if(!voiceConnected) {
+      setVoiceStatus("الصوت مش شغال — المباراة مستمرة", true);
+    }
+  }, 20000);
+
+  await sendVoiceSignal("ready", {});
+  await maybeMakeVoiceOffer();
+}
+
+function stopVoice() {
+  voiceActive = false;
+  voiceConnected = false;
+  clearTimeout(voiceConnectTimer);
+
+  voiceMeters.forEach((t) => clearInterval(t));
+  voiceMeters = [];
+
+  if(voiceLocalStream) {
+    voiceLocalStream.getTracks().forEach((track) => track.stop());
+  }
+  voiceLocalStream = null;
+
+  if(voicePC) {
+    try { voicePC.close(); } catch(error) {}
+  }
+  voicePC = null;
+  voiceRemoteStream = null;
+  voiceIceQueue = [];
+  window.voiceOfferSent = false;
+
+  const btn = document.getElementById("micBtn");
+  if(btn) {
+    btn.textContent = "🎤 شغّل الصوت";
+    btn.setAttribute("aria-pressed", "false");
+  }
+
+  setVoiceStatus("الصوت مقفول");
+
+  const mine = document.getElementById("speakMine");
+  const theirs = document.getElementById("speakTheirs");
+  if(mine) mine.classList.add("hidden");
+  if(theirs) theirs.classList.add("hidden");
+}
+
+async function maybeMakeVoiceOffer() {
+  if(localPlayer !== 0) return;
+  if(!voiceActive || !voicePC) return;
+  if(!window.voiceOpponentReady) return;
+  if(window.voiceOfferSent) return;
+  if(voicePC.signalingState !== "stable") return;
+
+  window.voiceOfferSent = true;
+
+  const offer = await voicePC.createOffer();
+  await voicePC.setLocalDescription(offer);
+  await sendVoiceSignal("offer", { sdp: voicePC.localDescription });
+}
+
+async function flushVoiceIce() {
+  if(!voicePC || !voicePC.remoteDescription) return;
+
+  while(voiceIceQueue.length) {
+    const candidate = voiceIceQueue.shift();
+    try { await voicePC.addIceCandidate(candidate); } catch(error) {}
+  }
+}
+
+async function handleVoiceSignal(row) {
+  const payload = row.payload || {};
+
+  if(row.kind === "ready") {
+    window.voiceOpponentReady = true;
+    await maybeMakeVoiceOffer();
+    return;
+  }
+
+  if(row.kind === "offer") {
+    if(!voiceActive) return;
+
+    const pc = makeVoicePC();
+
+    await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+    await flushVoiceIce();
+
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await sendVoiceSignal("answer", { sdp: pc.localDescription });
+    return;
+  }
+
+  if(row.kind === "answer") {
+    if(!voicePC || voicePC.signalingState === "stable") return;
+
+    await voicePC.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+    await flushVoiceIce();
+    return;
+  }
+
+  if(row.kind === "ice") {
+    if(!payload.candidate) return;
+
+    if(!voicePC || !voicePC.remoteDescription) {
+      voiceIceQueue.push(new RTCIceCandidate(payload.candidate));
+      return;
+    }
+
+    try { await voicePC.addIceCandidate(new RTCIceCandidate(payload.candidate)); } catch(error) {}
+  }
+}
+
+async function pollVoiceSignals() {
+  if(!online || !roomCode) return;
+
+  try {
+    const url = SIGNALS_URL +
+      "?code=eq." + encodeURIComponent(roomCode) +
+      "&id=gt." + voiceLastSignalId +
+      "&sender=neq." + localPlayer +
+      "&order=id.asc&limit=20&select=id,sender,kind,payload";
+
+    const rows = await apiFetch(url, { method: "GET" });
+
+    if(!Array.isArray(rows)) return;
+
+    for(const row of rows) {
+      voiceLastSignalId = Math.max(voiceLastSignalId, Number(row.id) || 0);
+
+      try { await handleVoiceSignal(row); } catch(error) {}
+    }
+  } catch(error) {}
+}
+
+const micButton = document.getElementById("micBtn");
+if(micButton) {
+  micButton.onclick = () => {
+    if(voiceActive) stopVoice();
+    else startVoice();
+  };
+}
 
 /* ==========================================
    النوافذ
