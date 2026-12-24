@@ -3083,5 +3083,28 @@ checkInvitationOnLoad();
 </script>
 
 <script>if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("./sw.js").catch(function(){});});}</script>
+
+<script>
+/* تعطيل الأونلاين مؤقتًا — قيد التطوير */
+(function(){
+  function gate(){
+    var b=document.getElementById('homeOnline');
+    if(!b) return;
+    b.setAttribute('aria-disabled','true');
+    b.style.opacity='0.55';
+    b.style.filter='grayscale(0.7)';
+    if(!b.querySelector('.soon-tag')){
+      var t=document.createElement('span');
+      t.className='soon-tag';
+      t.textContent='قيد التطوير — قريب';
+      t.style.cssText='display:block;margin-top:6px;font-size:12px;font-weight:700;color:#ffd08a;background:rgba(0,0,0,.28);border-radius:8px;padding:3px 8px;';
+      b.appendChild(t);
+    }
+    b.addEventListener('click',function(e){e.preventDefault();e.stopImmediatePropagation();return false;},true);
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',gate); else gate();
+  setTimeout(gate,600); setTimeout(gate,2000);
+})();
+</script>
 </body>
 </html>
