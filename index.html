@@ -532,6 +532,8 @@ const API_HEADERS = {
 const REQUEST_TIMEOUT = 5000;
 const HEARTBEAT_INTERVAL = 3000;
 const OFFLINE_LIMIT = 8000;
+
+const RECONNECT_WINDOW = 30000;
 const TURN_SECONDS = 15;
 
 /* ==========================================
@@ -693,6 +695,9 @@ let lastOpponentHeartbeat = 0;
 
 let connectionLost = false;
 let disconnectModalOpen = false;
+let reconnectDeadline = 0;
+let opponentGonePermanent = false;
+let reconnectTimer = null;
 let pendingRequest = false;
 let onlineBusy = false;
 
@@ -1291,27 +1296,35 @@ async function pollRoom() {
       window.sawOpponentBeat = true;
     }
 
+    const opponentLeft = opponentSeen === 0 && window.sawOpponentBeat;
+
     const opponentGone = !!(
       opponentSeen &&
       window.sawOpponentBeat &&
       Date.now() - opponentSeen > OFFLINE_LIMIT
     );
 
-    if (opponentGone) {
+    if (opponentLeft) {
+      // خروج بإرادته: بلاغ فوري من غير نافذة انتظار.
+      if (!connectionLost || !opponentGonePermanent) {
+        connectionLost = true;
+        showDisconnectModal();
+        showPermanentDisconnect(true);
+      }
+
+    } else if (opponentGone) {
       if (!connectionLost) {
         connectionLost = true;
         showDisconnectModal();
+      } else if (!opponentGonePermanent && Date.now() >= reconnectDeadline) {
+        showPermanentDisconnect();
       }
 
-    } else if (connectionLost && opponentSeen) {
+    } else if (connectionLost) {
+      // الخصم رجع: المباراة تكمّل من نفس النقطة.
       connectionLost = false;
-
-      if (disconnectModalOpen) {
-        document.getElementById("modal").classList.add("hidden");
-        disconnectModalOpen = false;
-      }
-
-      setStatus("عاد الخصم للاتصال! المباراة مستمرة.");
+      hideDisconnectModal();
+      setStatus("رجع الاتصال — المباراة مستمرة.");
       updateTurnStatus();
     }
 
@@ -1469,22 +1482,101 @@ function showDisconnectModal() {
   if(disconnectModalOpen || gameOver) return;
 
   disconnectModalOpen = true;
+  opponentGonePermanent = false;
+  reconnectDeadline = Date.now() + RECONNECT_WINDOW;
 
   document.getElementById("modalTitle").textContent =
-    "⚠️ الخصم انسحب";
+    "⚠️ انقطع اتصال الخصم";
+
+  document.getElementById("playAgain").classList.add("hidden");
+  document.getElementById("closeModal").classList.add("hidden");
+  document.getElementById("modal").classList.remove("hidden");
+
+  updateReconnectText();
+
+  if(reconnectTimer) clearInterval(reconnectTimer);
+
+  reconnectTimer = setInterval(() => {
+    if(!disconnectModalOpen) {
+      clearInterval(reconnectTimer);
+      reconnectTimer = null;
+      return;
+    }
+
+    if(!opponentGonePermanent && Date.now() >= reconnectDeadline) {
+      showPermanentDisconnect();
+    } else if(!opponentGonePermanent) {
+      updateReconnectText();
+    }
+  }, 500);
+}
+
+function updateReconnectText() {
+  const left = Math.max(
+    0,
+    Math.ceil((reconnectDeadline - Date.now()) / 1000)
+  );
 
   document.getElementById("modalText").textContent =
-    "انقطع اتصال الخصم لأكثر من ٨ ثوانٍ. يمكنك إكمال المباراة ضد الكمبيوتر أو إغلاق المباراة.";
+    "دي حالة مؤقتة، مش انسحاب. بنستنى الخصم يرجع... باقي " +
+    left +
+    " ثانية، ولو رجع المباراة هتكمّل من نفس النقطة بالظبط.";
+}
 
-  document.getElementById("playAgain").textContent =
-    "كمّل ضد الكمبيوتر";
+function showPermanentDisconnect(byLeave) {
+  if(opponentGonePermanent) return;
 
+  opponentGonePermanent = true;
+
+  document.getElementById("modalTitle").textContent = byLeave
+    ? "⚠️ الخصم انسحب"
+    : "⚠️ الخصم مش راجع";
+
+  document.getElementById("modalText").textContent = byLeave
+    ? "الخصم خرج من المباراة. تقدر تكمّل المباراة ضد الكمبيوتر أو تقفل المباراة."
+    : "مرت ٣٠ ثانية من غير ما يرجع. تقدر تكمّل المباراة ضد الكمبيوتر أو تقفل المباراة.";
+
+  const again = document.getElementById("playAgain");
+  again.textContent = "كمّل ضد الكمبيوتر";
+  again.classList.remove("hidden");
+  again.onclick = continueAgainstComputer;
+
+  const closer = document.getElementById("closeModal");
+  closer.textContent = "اقفل المباراة";
+  closer.classList.remove("hidden");
+  closer.onclick = closeDisconnectedGame;
+}
+
+function hideDisconnectModal() {
+  disconnectModalOpen = false;
+  opponentGonePermanent = false;
+
+  if(reconnectTimer) {
+    clearInterval(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  document.getElementById("modal").classList.add("hidden");
   document.getElementById("playAgain").classList.remove("hidden");
+  document.getElementById("closeModal").classList.remove("hidden");
+}
 
-  document.getElementById("closeModal").textContent =
-    "اقفل المباراة";
+async function markLeft() {
+  if(!online || !roomCode) return;
 
-  document.getElementById("modal").classList.remove("hidden");
+  try {
+    await apiFetch(PRESENCE_URL + "?on_conflict=code,player", {
+      method: "POST",
+      headers: {
+        "Prefer": "resolution=merge-duplicates,return=representation"
+      },
+      body: JSON.stringify({
+        code: roomCode,
+        player: localPlayer,
+        seen_at: 0
+      })
+    });
+  } catch(error) {}
 }
 
 function continueAgainstComputer() {
@@ -3196,6 +3288,7 @@ document.getElementById("joinCodeInput").addEventListener("keydown",event => {
 document.getElementById("backHome").onclick = () => {
   if(online) {
     if(!confirm("هل تريد مغادرة الغرفة؟")) return;
+    markLeft();
   }
 
   stopOnlineSystems();
@@ -3214,6 +3307,13 @@ document.getElementById("restart").onclick = () => {
     newGame();
   }
 };
+
+document.addEventListener("visibilitychange", () => {
+  if(document.visibilityState === "visible" && online && onlineReady) {
+    sendHeartbeat();
+    pollRoom();
+  }
+});
 
 /* ==========================================
    النوافذ
