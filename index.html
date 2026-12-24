@@ -521,6 +521,8 @@ const SUPABASE_KEY =
 
 const ROOMS_URL = SUPABASE_URL + "/rest/v1/rooms";
 
+const PRESENCE_URL = SUPABASE_URL + "/rest/v1/presence";
+
 const API_HEADERS = {
   "apikey":SUPABASE_KEY,
   "Authorization":"Bearer " + SUPABASE_KEY,
@@ -1270,23 +1272,29 @@ async function pollRoom() {
       );
     }
 
-    // متابعة نبض اتصال الخصم.
-    const opponentBeat = localPlayer === 0
-      ? Number(state.heartbeat1 || 0)
-      : Number(state.heartbeat0 || 0);
+    // متابعة حضور الخصم من جدول الحضور المستقل.
+    let opponentSeen = 0;
 
-    lastOpponentHeartbeat = opponentBeat;
+    try {
+      const presenceRows = await readPresence();
 
-    if (opponentBeat) {
+      for (const row of presenceRows) {
+        if (Number(row.player) !== localPlayer) {
+          opponentSeen = Math.max(opponentSeen, Number(row.seen_at) || 0);
+        }
+      }
+    } catch(error) {}
+
+    lastOpponentHeartbeat = opponentSeen;
+
+    if (opponentSeen) {
       window.sawOpponentBeat = true;
     }
 
     const opponentGone = !!(
-      opponentBeat &&
+      opponentSeen &&
       window.sawOpponentBeat &&
-      window.onlineReadyAt &&
-      opponentBeat > window.onlineReadyAt &&
-      Date.now() - opponentBeat > OFFLINE_LIMIT
+      Date.now() - opponentSeen > OFFLINE_LIMIT
     );
 
     if (opponentGone) {
@@ -1295,7 +1303,7 @@ async function pollRoom() {
         showDisconnectModal();
       }
 
-    } else if (connectionLost && opponentBeat) {
+    } else if (connectionLost && opponentSeen) {
       connectionLost = false;
 
       if (disconnectModalOpen) {
@@ -1318,37 +1326,34 @@ async function pollRoom() {
    ========================================== */
 
 async function sendHeartbeat() {
-  if(!online || !onlineReady || !roomToken) return;
+  if(!online || !onlineReady || !roomToken || !roomCode) return;
 
   try {
-    const room = await readRoom(roomCode);
-
-    if(!room || !room.state) return;
-
-    const serverRevision = Number(room.state.revision) || 0;
-
-    // ندمج أي نقلة وصلت من الخصم قبل ما نبعت النبض، عشان ما نكتبش حالة قديمة.
-    if(serverRevision > lastKnownRevision) {
-      restoreOnlineState(room.state);
-    }
-
-    const state = getOnlineState();
-    const now = Date.now();
-
-    if(localPlayer === 0) state.heartbeat0 = now;
-    else state.heartbeat1 = now;
-
-    // النبض مايزوّدش رقم النسخة: زيادته كانت بتخلي الطرفين يكتبوا فوق بعض.
-    state.revision = Number(state.revision) || 0;
-
-    const success = await patchRoomState(state, serverRevision);
-
-    if(success) {
-      if(localPlayer === 0) heartbeat0 = now;
-      else heartbeat1 = now;
-    }
-
+    // نبض الحضور فقط: صف مستقل، مايلمسش الرقعة ولا رقم النسخة.
+    await apiFetch(PRESENCE_URL + "?on_conflict=code,player", {
+      method: "POST",
+      headers: {
+        "Prefer": "resolution=merge-duplicates,return=representation"
+      },
+      body: JSON.stringify({
+        code: roomCode,
+        player: localPlayer,
+        seen_at: Date.now()
+      })
+    });
   } catch(error) {}
+}
+
+async function readPresence() {
+  if(!roomCode) return [];
+
+  const url = PRESENCE_URL +
+    "?code=eq." + encodeURIComponent(roomCode) +
+    "&select=player,seen_at";
+
+  const rows = await apiFetch(url, { method: "GET" });
+
+  return Array.isArray(rows) ? rows : [];
 }
 
 /* ==========================================
