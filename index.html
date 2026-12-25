@@ -497,7 +497,7 @@ h1 {
     ٤- الحركة خانة واحدة أفقيًا أو رأسيًا فقط.<br>
     ٥- حاصر قشاط الخصم بين قشاطين من قشاطاتك على نفس الخط عشان تاكله.<br>
     ٦- كل أكل يمنحك حركة إضافية.<br>
-    ٧- لو مفيش حركة قانونية، اختار قشاطًا للخصم لإزالته وفتح الطريق.<br>
+    ٧- لو مفيش عندك حركة قانونية، الدور ينتقل للخصم لحد ما يبقى عندك مكان تتحرك فيه.<br>
     ٨- اللي ياكل كل قشاطات الخصم يكسب.
   </div>
 
@@ -715,6 +715,7 @@ let connectionLost = false;
 let disconnectModalOpen = false;
 let reconnectDeadline = 0;
 let extraFrom = -1;
+let blockedPassNote = null;
 let opponentGonePermanent = false;
 let reconnectTimer = null;
 let pendingRequest = false;
@@ -2345,41 +2346,59 @@ function getRemovalTargets(b,player) {
 function checkBlocked() {
   if(gameOver || phase !== "playing") return false;
 
-  const moves = allMoves(board,turn,firstMove);
-
-  if(moves.length > 0) {
+  if(allMoves(board,turn,firstMove).length > 0) {
     removalMode = false;
     return false;
   }
 
-  if(countPieces(board,opponent(turn)) === 0) {
-    finishGame(turn);
+  // اللاعب الحالي مقفول. لو الخصم كمان مقفول، المباراة تعادل.
+  if(allMoves(board,opponent(turn),firstMove).length === 0) {
+    finishDraw();
     return true;
   }
 
-  removalMode = true;
+  const blockedName = playerName(turn);
+
+  turn = opponent(turn);
+  extraTurn = false;
+  extraFrom = -1;
+  removalMode = false;
   clearSelection();
 
-  if(isComputerTurn()) {
-    busy = true;
-    render();
-    setStatus("الكمبيوتر مقفول — بيختار قشاطًا لفتح الطريق...");
-    scheduleComputer();
-
-  } else if(online && turn !== localPlayer) {
-    setStatus("الخصم مقفول — في انتظار حركته.");
-
-  } else {
-    setStatus(
-      playerName(turn) +
-      " مقفول! اضغط على أي قشاط من الخصم لإزالته."
-    );
-    render();
+  if(online) {
+    turnStartedAt = Date.now();
+    lastWarningSecond = -1;
   }
 
-  if(online) publishOnlineState();
+  blockedPassNote =
+    "🔒 " + blockedName + " مقفول — الدور انتقل إلى " + playerName(turn) + ".";
 
-  return true;
+  return false;
+}
+
+function finishDraw() {
+  gameOver = true;
+  busy = false;
+
+  clearTimeout(aiTimer);
+  clearSelection();
+
+  render();
+
+  const title = "🤝 تعادل";
+  const text = "مفيش أي لاعب عنده حركة قانونية. المباراة انتهت بالتعادل.";
+
+  document.getElementById("modalTitle").textContent = title;
+  document.getElementById("modalText").textContent = text;
+  document.getElementById("playAgain").textContent = "العب من جديد";
+  document.getElementById("playAgain").classList.remove("hidden");
+  document.getElementById("closeModal").textContent = "إغلاق";
+
+  document.getElementById("modal").classList.remove("hidden");
+
+  setStatus(title + " — مفيش حركة قانونية لأي لاعب.");
+
+  if(online) publishOnlineState();
 }
 
 /* ==========================================
@@ -2403,7 +2422,10 @@ function switchTurn() {
 
   if(checkBlocked()) return;
 
-  updateTurnStatus();
+  const passNote = blockedPassNote;
+  blockedPassNote = null;
+
+  updateTurnStatus(passNote || undefined);
   render();
   scheduleComputer();
 
@@ -2429,7 +2451,10 @@ function afterMove(captures,to) {
 
     if(checkBlocked()) return;
 
-    setStatus(msg);
+    const passNote = blockedPassNote;
+    blockedPassNote = null;
+
+    setStatus(passNote || msg);
     render();
     scheduleComputer();
 
@@ -3142,6 +3167,18 @@ function computerMove() {
     busy = false;
 
     if(checkBlocked()) return;
+
+    // لو الدور انتقل فعلاً (الكمبيوتر كان مقفول)، نكمل من غير تبديل تاني.
+    if(!isComputerTurn()) {
+      const passNote = blockedPassNote;
+      blockedPassNote = null;
+
+      updateTurnStatus(passNote || undefined);
+      render();
+
+      if(online) publishOnlineState();
+      return;
+    }
 
     switchTurn();
     return;
