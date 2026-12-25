@@ -714,6 +714,7 @@ let lastOpponentHeartbeat = 0;
 let connectionLost = false;
 let disconnectModalOpen = false;
 let reconnectDeadline = 0;
+let extraFrom = -1;
 let opponentGonePermanent = false;
 let reconnectTimer = null;
 let pendingRequest = false;
@@ -763,6 +764,7 @@ function getOnlineState() {
     firstMove,
     extraTurn,
     removalMode,
+    extraFrom,
     gameOver,
     winner: gameOver ? opponent(turn) : null,
     hostId: onlineHostId,
@@ -803,6 +805,7 @@ function restoreOnlineState(state) {
   firstMove = !!state.firstMove;
   extraTurn = !!state.extraTurn;
   removalMode = !!state.removalMode;
+  extraFrom = (typeof state.extraFrom === "number") ? state.extraFrom : -1;
   gameOver = !!state.gameOver;
 
   onlineHostId = state.hostId || onlineHostId;
@@ -1480,6 +1483,7 @@ async function passTimedTurn() {
 
   turn = opponent(turn);
   extraTurn = false;
+  extraFrom = -1;
   clearSelection();
 
   turnStartedAt = Date.now();
@@ -2385,6 +2389,7 @@ function checkBlocked() {
 function switchTurn() {
   turn = opponent(turn);
   extraTurn = false;
+  extraFrom = -1;
 
   clearSelection();
   removalMode = false;
@@ -2405,7 +2410,7 @@ function switchTurn() {
   if(online) publishOnlineState();
 }
 
-function afterMove(captures) {
+function afterMove(captures,to) {
   if(checkVictory()) return;
 
   if(firstMove) firstMove = false;
@@ -2414,12 +2419,13 @@ function afterMove(captures) {
 
   if(captures > 0) {
     extraTurn = true;
+    extraFrom = (typeof to === "number") ? to : -1;
     clearSelection();
 
     const msg =
       "🔥 " + playerName(turn) +
       " أكل " + captures +
-      " قشاط! عنده حركة إضافية.";
+      " قشاط! حركة إضافية بنفس القشاط.";
 
     if(checkBlocked()) return;
 
@@ -2428,6 +2434,7 @@ function afterMove(captures) {
     scheduleComputer();
 
   } else {
+    extraFrom = -1;
     switchTurn();
   }
 
@@ -2441,6 +2448,12 @@ function afterMove(captures) {
 function makeMove(from,to) {
   if(gameOver || !isMyOnlineTurn() || board[from] !== turn ||
      board[to] !== EMPTY) return;
+
+  // الحركة الإضافية بعد الأكل بنفس القشاط اللي أكل بس.
+  if(extraTurn && extraFrom >= 0 && from !== extraFrom) {
+    setStatus("الحركة الإضافية بنفس القشاط اللي أكل بس.");
+    return;
+  }
 
   const valid = legalDestinations(board,from,turn,firstMove);
 
@@ -2466,7 +2479,7 @@ function makeMove(from,to) {
   clearSelection();
   render();
 
-  afterMove(result.captured);
+  afterMove(result.captured,to);
 
   if(online) publishOnlineState();
 }
@@ -2787,6 +2800,11 @@ function chooseComputerAction() {
 
   let actions = getActions(state);
 
+  // الكمبيوتر كمان ملتزم بالحركة الإضافية بنفس القشاط.
+  if(extraTurn && extraFrom >= 0) {
+    actions = actions.filter((a) => a.type === "move" && a.from === extraFrom);
+  }
+
   if(!actions.length) return null;
 
   if(difficulty === "easy") {
@@ -3076,7 +3094,7 @@ function animateComputerMove(action) {
 
     if(checkVictory()) return;
 
-    afterMove(result.captured);
+    afterMove(result.captured,action.to);
   };
 
   animation.oncancel = () => {

@@ -1,4 +1,4 @@
-const CACHE = 'sebaweya-v5';
+const CACHE = 'sebaweya-v6';
 const ASSETS = ['./', './index.html', './game.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-512-maskable.png'];
 
 self.addEventListener('install', (e) => {
