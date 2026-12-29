@@ -715,7 +715,7 @@ html[data-theme="light"]{--c0:#eceef1; --c1:#eceef1; --c2:#dfe3e8; --c3:#dfe3e8;
 
 </section>
 
-<div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية · <span id="verLabel">v18</span></div>
+<div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية · <span id="verLabel">v19</span></div>
 </div>
 
 <style>
@@ -3329,7 +3329,7 @@ function chooseHardAction(state,player,chain) {
    محرّك المستوى الصعب
    ========================================== */
 
-const STRONG_MAX_DEPTH = 6;
+const STRONG_MAX_DEPTH = 9;
 const STRONG_TIME_MS = 1200;
 const STRONG_QUIESCE_PLY = 10;
 
@@ -3397,6 +3397,8 @@ function evaluateStrong(state,player) {
   let myCaps = 0;
   let theirCaps = 0;
   let positional = 0;
+  let myThreatened = 0;
+  let theirThreatened = 0;
 
   for(let i=0;i<TOTAL;i++) {
     const v = b[i];
@@ -3450,15 +3452,37 @@ function evaluateStrong(state,player) {
     if(onEdge && support === 0) value -= 6;
 
     positional += isMine ? value : -value;
+
+    // القشاط ده مهدد؟ (خصم وراه وخانة فاضية قدامه) — مرة واحدة لكل قشاط.
+    const rival = isMine ? enemy : player;
+
+    for(const [dr,dc] of DIRECTIONS) {
+      const beyond = neighbor(i,dr,dc);
+
+      if(beyond < 0 || b[beyond] !== rival) continue;
+
+      const landing = neighbor(i,-dr,-dc);
+
+      if(landing >= 0 && b[landing] === EMPTY) {
+        if(isMine) myThreatened++;
+        else theirThreatened++;
+        break;
+      }
+    }
   }
 
   if(theirs === 0) return 100000;
   if(mine === 0) return -100000;
 
-  let score = (mine-theirs)*130;
-  score += (myMoves-theirMoves)*7;
-  score -= theirCaps*80;
-  score += myCaps*45;
+  let score = (mine-theirs)*160;
+  score += (myMoves-theirMoves)*6;
+
+  score -= myThreatened*45;
+  score += theirThreatened*45;
+
+  // فرص الأكل المتاحة دلوقتي (بداية سلسلة).
+  score += myCaps*22;
+
   score += positional;
 
   return score;
