@@ -445,7 +445,7 @@ h1 {
       <button class="time-btn" data-minutes="5">٥ دقايق</button>
     </div>
     <div style="font-size:11px;color:#d2b58c;margin-top:7px;line-height:1.8">
-      المؤقّت بيبدأ بعد ما الرص يخلص. لما الوقت يخلص، اللي أكل قشاط أكتر يكسب.
+      المؤقّت بيبدأ بعد ما الرص يخلص. اللي وقته يخلص الأول يخسر، والخصم يكسب.
     </div>
 
     <div class="section-title" style="margin-top:15px">🏆 اسمك في التصنيف</div>
@@ -568,12 +568,12 @@ h1 {
     ٦- كل أكل يمنحك حركة إضافية بنفس القشاط، بشرط إن القشاط ده يكون عنده أكلة تانية متاحة؛ لو مفيش، الدور ينتقل للخصم.<br>
     ٧- لو مفيش عندك حركة قانونية، الدور ينتقل للخصم لحد ما يبقى عندك مكان تتحرك فيه.<br>
     ٨- اللي ياكل كل قشاطات الخصم يكسب.<br>
-    ٩- المباراة ليها وقت تختاره قبل ما تبدأ (دقيقة / ٣ / ٥). لما الوقت يخلص، اللي أكل قشاط أكتر يكسب.
+    ٩- المباراة ليها وقت تختاره قبل ما تبدأ (دقيقة / ٣ / ٥). اللي وقته يخلص الأول يخسر على طول، والخصم يكسب.
   </div>
 
 </section>
 
-<div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية · <span id="verLabel">v15</span></div>
+<div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية · <span id="verLabel">v16</span></div>
 </div>
 
 <style>
@@ -2846,31 +2846,113 @@ function mobility(b,player,isFirst) {
   return allMoves(b,player,isFirst).length;
 }
 
+function captureCountOn(b,from,to,player) {
+  const preview = b.slice();
+
+  preview[from] = EMPTY;
+  preview[to] = player;
+
+  return getCaptures(preview,from,to,player).length;
+}
+
+function hasCaptureOn(b,pos,player) {
+  if(pos < 0 || b[pos] !== player) return false;
+
+  for(const [dr,dc] of DIRECTIONS) {
+    const to = neighbor(pos,dr,dc);
+
+    if(to < 0 || b[to] !== EMPTY) continue;
+
+    if(captureCountOn(b,pos,to,player) > 0) return true;
+  }
+
+  return false;
+}
+
+// عدد قشاطات player اللي الخصم يقدر ياكولها في نقلته الجاية.
+function countThreatened(b,player) {
+  const enemy = opponent(player);
+  let count = 0;
+
+  for(let i=0;i<TOTAL;i++) {
+    if(b[i] !== player) continue;
+
+    for(const [dr,dc] of DIRECTIONS) {
+      const beyond = neighbor(i,dr,dc);
+
+      if(beyond < 0 || b[beyond] !== enemy) continue;
+
+      const landing = neighbor(i,-dr,-dc);
+
+      if(landing >= 0 && b[landing] === EMPTY) {
+        count++;
+        break;
+      }
+    }
+  }
+
+  return count;
+}
+
+// عدد الحركات اللي بتاكل دلوقتي.
+function countCaptureMoves(b,player) {
+  let count = 0;
+
+  for(let i=0;i<TOTAL;i++) {
+    if(b[i] !== player) continue;
+
+    for(const [dr,dc] of DIRECTIONS) {
+      const to = neighbor(i,dr,dc);
+
+      if(to < 0 || b[to] !== EMPTY) continue;
+
+      const enemyAt = neighbor(to,dr,dc);
+
+      if(enemyAt < 0 || b[enemyAt] !== opponent(player)) continue;
+
+      const friendlyAt = neighbor(enemyAt,dr,dc);
+
+      if(friendlyAt >= 0 && b[friendlyAt] === player) count++;
+    }
+  }
+
+  return count;
+}
+
 function evaluate(state,computerPlayer) {
   const b = state.board;
+  const enemy = opponent(computerPlayer);
 
   const myPieces = countPieces(b,computerPlayer);
-  const enemyPieces = countPieces(b,opponent(computerPlayer));
+  const enemyPieces = countPieces(b,enemy);
 
   if(enemyPieces === 0) return 100000;
   if(myPieces === 0) return -100000;
 
   const myMoves = mobility(b,computerPlayer,state.first);
-  const enemyMoves = mobility(b,opponent(computerPlayer),state.first);
+  const enemyMoves = mobility(b,enemy,state.first);
 
-  let score = (myPieces-enemyPieces)*110;
-  score += (myMoves-enemyMoves)*4;
+  let score = (myPieces-enemyPieces)*120;
+  score += (myMoves-enemyMoves)*8;
 
+  // تمركز: القرب من نص الرقعة.
   for(let i=0;i<TOTAL;i++) {
     if(b[i] === EMPTY) continue;
 
     const distance =
       Math.abs(row(i)-3)+Math.abs(col(i)-3);
 
-    const value = (6-distance)*0.5;
+    const value = (6-distance)*0.9;
 
     score += b[i] === computerPlayer ? value : -value;
   }
+
+  // قشاطاتي المعرّضة للأكل في الدور الجاي، وقشاطات الخصم المعرّضة.
+  score -= countThreatened(b,computerPlayer)*70;
+  score += countThreatened(b,enemy)*70;
+
+  // أكل متاح دلوقتي (بداية سلسلة).
+  score += countCaptureMoves(b,computerPlayer)*30;
 
   return score;
 }
@@ -2893,12 +2975,18 @@ function minimax(state,depth,alpha,beta,computerPlayer) {
 
   if(actions.length === 0) return evaluate(state,computerPlayer);
 
-  actions.sort((a,b) =>
-    actionScore(state,b,computerPlayer) -
-    actionScore(state,a,computerPlayer)
-  );
+  // ترتيب: الأكل الأول، وبعده أعلى تقييم سريع.
+  const ordered = actions.map(action => ({
+    action:action,
+    cap:(action.type === "move")
+      ? captureCountOn(state.board,action.from,action.to,state.turn)
+      : 0,
+    quick:actionScore(state,action,computerPlayer)
+  }));
 
-  if(actions.length > 13) actions = actions.slice(0,13);
+  ordered.sort((a,b) => (b.cap - a.cap) || (b.quick - a.quick));
+
+  actions = ordered.slice(0,10).map(entry => entry.action);
 
   const maximizing = state.turn === computerPlayer;
 
@@ -2953,11 +3041,13 @@ function chooseComputerAction() {
   if(extraTurn && extraFrom >= 0) {
     actions = actions.filter((a) => a.type === "move" && a.from === extraFrom);
 
-    const captureActions = actions.filter(
-      (a) => captureCountFor(a.from,a.to,turn) > 0
-    );
+    if(difficulty === "hard") {
+      const captureActions = actions.filter(
+        (a) => captureCountFor(a.from,a.to,turn) > 0
+      );
 
-    if(captureActions.length) actions = captureActions;
+      if(captureActions.length) actions = captureActions;
+    }
   }
 
   if(!actions.length) return null;
@@ -2998,39 +3088,73 @@ function chooseComputerAction() {
     return choices[Math.floor(Math.random()*choices.length)];
   }
 
+  return chooseHardAction(state,1,{extraTurn:extraTurn,extraFrom:extraFrom});
+}
+
+// المستوى الصعب: يفضّل الأكل (وأكبر أكل)، ويتجنّب تعريض قشاطه، ويلعب بعمق أكبر.
+function chooseHardAction(state,player,chain) {
+  const boardNow = state.board;
+
+  let actions = getActions(state);
+
+  if(chain && chain.extraTurn && chain.extraFrom >= 0) {
+    actions = actions.filter(
+      (a) => a.type === "move" && a.from === chain.extraFrom
+    );
+
+    const chainCaptures = actions.filter(
+      (a) => captureCountOn(boardNow,a.from,a.to,player) > 0
+    );
+
+    if(chainCaptures.length) actions = chainCaptures;
+  }
+
+  if(!actions.length) return null;
+
+  const captures = actions.filter(
+    (a) => a.type === "move" && captureCountOn(boardNow,a.from,a.to,player) > 0
+  );
+
+  // لو فيه أكل متاح، الأكل بس هو اللي يتنظر.
+  const pool = captures.length ? captures : actions;
+
+  const scored = pool.map(action => ({
+    action:action,
+    cap:(action.type === "move")
+      ? captureCountOn(boardNow,action.from,action.to,player)
+      : 0,
+    quick:actionScore(state,action,player)
+  }));
+
+  scored.sort((a,b) => (b.cap - a.cap) || (b.quick - a.quick));
+
+  const top = scored.slice(0,captures.length ? 8 : 10);
+
+  const depth = captures.length ? 4 : 4;
+
   let best = -Infinity;
   let bestActions = [];
 
-  const depth = 3;
-
-  actions.sort((a,b) =>
-    actionScore(state,b,1)-actionScore(state,a,1)
-  );
-
-  if(actions.length > 16) actions = actions.slice(0,16);
-
-  for(const action of actions) {
-    const next = transition(state,action);
+  for(const entry of top) {
+    const next = transition(state,entry.action);
 
     const value = minimax(
       next,
       depth-1,
       -Infinity,
       Infinity,
-      1
+      player
     );
 
     if(value > best) {
       best = value;
-      bestActions = [action];
+      bestActions = [entry.action];
     } else if(value === best) {
-      bestActions.push(action);
+      bestActions.push(entry.action);
     }
   }
 
-  return bestActions[
-    Math.floor(Math.random()*bestActions.length)
-  ];
+  return bestActions[0] || pool[0];
 }
 
 /* ==========================================
@@ -3639,31 +3763,20 @@ function finishOnTime() {
   clearSelection();
   render();
 
-  // كل الرص خلص، فالمتبقي في الرقعة بيحدد مين أكل أكتر.
+  // اللي وقته خلص الأول هو اللي يخسر، مهما كان مين أكل أكتر.
+  const outOfTime = (clockLeft[0] <= 0) ? 0 : ((clockLeft[1] <= 0) ? 1 : turn);
+  const winner = opponent(outOfTime);
+
   const eatenBy0 = 24 - countPieces(board,1);
   const eatenBy1 = 24 - countPieces(board,0);
 
-  let winner = null;
+  const title = "⏰ انتهى الوقت — فاز " + playerName(winner) + "!";
 
-  if(eatenBy0 > eatenBy1) winner = 0;
-  else if(eatenBy1 > eatenBy0) winner = 1;
-
-  let title;
-  let text;
-
-  if(winner === null) {
-    title = "⏰ انتهى الوقت — تعادل";
-    text =
-      "الوقت خلص والنتيجة " + eatenBy0 + " مقابل " + eatenBy1 +
-      " في الأكل. مفيش فايز.";
-  } else {
-    title = "⏰ انتهى الوقت — فاز " + playerName(winner) + "!";
-    text =
-      "الوقت خلص. " + playerName(winner) + " أكل " +
-      (winner === 0 ? eatenBy0 : eatenBy1) + " قشاط، و" +
-      playerName(opponent(winner)) + " أكل " +
-      (winner === 0 ? eatenBy1 : eatenBy0) + ".";
-  }
+  let text =
+    "وقت " + playerName(outOfTime) + " خلص، فخسر المباراة و" +
+    playerName(winner) + " كسب. (الأكل كان " +
+    playerName(0) + " " + eatenBy0 + " — " + playerName(1) + " " + eatenBy1 +
+    "، بس اللي وقته خلص هو اللي خسر.)";
 
   const pointsLine = resultPointsLine(winner);
   if(pointsLine) text += " — " + pointsLine;
