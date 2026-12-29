@@ -2944,11 +2944,16 @@ function cloneState(state) {
 }
 
 function getActions(state) {
-  const moves = allMoves(
+  let moves = allMoves(
     state.board,
     state.turn,
     state.first
   );
+
+  // لو إحنا جوه سلسلة أكل، الحركة لازم تكون بنفس القشاط.
+  if(state.chainFrom >= 0) {
+    moves = moves.filter(move => move.from === state.chainFrom);
+  }
 
   if(moves.length) return moves;
 
@@ -2970,22 +2975,44 @@ function transition(state,action) {
   const next = {
     board:result.board,
     turn:state.turn,
-    first:state.first
+    first:state.first,
+    chainFrom:-1
   };
 
   if(action.type === "remove") return next;
 
   if(next.first) next.first = false;
 
-  if(result.captured === 0) {
-    next.turn = opponent(next.turn);
+  // الحركة الإضافية بعد الأكل مشروطة بوجود أكلة تانية بنفس القشاط.
+  if(result.captured > 0 &&
+     hasCaptureOn(result.board,action.to,state.turn)) {
+    next.chainFrom = action.to;
+    return next;
   }
+
+  next.turn = opponent(next.turn);
 
   return next;
 }
 
 function mobility(b,player,isFirst) {
   return allMoves(b,player,isFirst).length;
+}
+
+function captureCountAt(b,to,player) {
+  let count = 0;
+
+  for(const [dr,dc] of DIRECTIONS) {
+    const enemyAt = neighbor(to,dr,dc);
+
+    if(enemyAt < 0 || b[enemyAt] !== opponent(player)) continue;
+
+    const friendlyAt = neighbor(enemyAt,dr,dc);
+
+    if(friendlyAt >= 0 && b[friendlyAt] === player) count++;
+  }
+
+  return count;
 }
 
 function captureCountOn(b,from,to,player) {
@@ -3005,10 +3032,32 @@ function hasCaptureOn(b,pos,player) {
 
     if(to < 0 || b[to] !== EMPTY) continue;
 
-    if(captureCountOn(b,pos,to,player) > 0) return true;
+    if(captureCountAt(b,to,player) > 0) return true;
   }
 
   return false;
+}
+
+// حركات الأكل المتاحة بسرعة (من غير نسخ الرقعة).
+function captureActions(b,player,first) {
+  const out = [];
+
+  for(let i=0;i<TOTAL;i++) {
+    if(b[i] !== player) continue;
+
+    for(const [dr,dc] of DIRECTIONS) {
+      const to = neighbor(i,dr,dc);
+
+      if(to < 0 || b[to] !== EMPTY) continue;
+      if(first && to !== CENTER) continue;
+
+      if(captureCountAt(b,to,player) > 0) {
+        out.push({type:"move",from:i,to:to});
+      }
+    }
+  }
+
+  return out;
 }
 
 // عدد قشاطات player اللي الخصم يقدر ياكولها في نقلته الجاية.
@@ -3199,38 +3248,15 @@ function chooseComputerAction() {
   }
 
   if(difficulty === "medium") {
-    let best = -Infinity;
-    let choices = [];
-
-    for(const action of actions) {
-      const next = transition(state,action);
-      let score = evaluate(next,1);
-
-      if(action.type === "move") {
-        const captures = getCaptures(
-          next.board,
-          action.from,
-          action.to,
-          1
-        );
-
-        score += captures.length * 80;
-      }
-
-      score += Math.random()*5;
-
-      if(score > best) {
-        best = score;
-        choices = [action];
-      } else if(score === best) {
-        choices.push(action);
-      }
-    }
-
-    return choices[Math.floor(Math.random()*choices.length)];
+    return chooseHardAction(state,1,{extraTurn:extraTurn,extraFrom:extraFrom});
   }
 
-  return chooseHardAction(state,1,{extraTurn:extraTurn,extraFrom:extraFrom});
+  return chooseStrongAction(
+    state,
+    1,
+    {extraTurn:extraTurn,extraFrom:extraFrom},
+    STRONG_TIME_MS
+  );
 }
 
 // المستوى الصعب: يفضّل الأكل (وأكبر أكل)، ويتجنّب تعريض قشاطه، ويلعب بعمق أكبر.
@@ -3297,6 +3323,327 @@ function chooseHardAction(state,player,chain) {
   }
 
   return bestActions[0] || pool[0];
+}
+
+/* ==========================================
+   محرّك المستوى الصعب
+   ========================================== */
+
+const STRONG_MAX_DEPTH = 6;
+const STRONG_TIME_MS = 1200;
+const STRONG_QUIESCE_PLY = 10;
+
+let zobristTables = null;
+
+function zobristInit() {
+  let seed = 20261229;
+
+  function rnd() {
+    seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
+    return seed;
+  }
+
+  zobristTables = {
+    a:[],
+    b:[],
+    turnA:rnd(),
+    turnB:rnd(),
+    firstA:rnd(),
+    firstB:rnd()
+  };
+
+  for(let i=0;i<TOTAL;i++) {
+    zobristTables.a.push([0,rnd(),rnd()]);
+    zobristTables.b.push([0,rnd(),rnd()]);
+  }
+}
+
+function boardKey(b,turn,first) {
+  if(!zobristTables) zobristInit();
+
+  let h1 = 0;
+  let h2 = 0;
+
+  for(let i=0;i<TOTAL;i++) {
+    const v = b[i];
+
+    if(v < 0) continue;
+
+    h1 ^= zobristTables.a[i][v+1];
+    h2 ^= zobristTables.b[i][v+1];
+  }
+
+  if(turn === 1) {
+    h1 ^= zobristTables.turnA;
+    h2 ^= zobristTables.turnB;
+  }
+
+  if(first) {
+    h1 ^= zobristTables.firstA;
+    h2 ^= zobristTables.firstB;
+  }
+
+  return (h1 >>> 0) + ":" + (h2 >>> 0);
+}
+
+function evaluateStrong(state,player) {
+  const b = state.board;
+  const enemy = opponent(player);
+
+  let mine = 0;
+  let theirs = 0;
+  let myMoves = 0;
+  let theirMoves = 0;
+  let myCaps = 0;
+  let theirCaps = 0;
+  let positional = 0;
+
+  for(let i=0;i<TOTAL;i++) {
+    const v = b[i];
+
+    if(v === EMPTY) continue;
+
+    const isMine = (v === player);
+
+    if(isMine) mine++;
+    else theirs++;
+
+    const distance = Math.abs(row(i)-3)+Math.abs(col(i)-3);
+
+    let value = (6-distance)*1.1;
+    let support = 0;
+
+    for(const [dr,dc] of DIRECTIONS) {
+      const to = neighbor(i,dr,dc);
+
+      if(to < 0) continue;
+
+      const tv = b[to];
+
+      if(tv === v) support++;
+
+      if(tv !== EMPTY) continue;
+
+      if(isMine) myMoves++;
+      else theirMoves++;
+
+      const enemyAt = neighbor(to,dr,dc);
+
+      if(enemyAt < 0) continue;
+
+      if(b[enemyAt] !== (isMine ? enemy : player)) continue;
+
+      const friendlyAt = neighbor(enemyAt,dr,dc);
+
+      if(friendlyAt >= 0 && b[friendlyAt] === v) {
+        if(isMine) myCaps++;
+        else theirCaps++;
+      }
+    }
+
+    value += support*2.5;
+
+    const onEdge =
+      row(i) === 0 || row(i) === SIZE-1 ||
+      col(i) === 0 || col(i) === SIZE-1;
+
+    if(onEdge && support === 0) value -= 6;
+
+    positional += isMine ? value : -value;
+  }
+
+  if(theirs === 0) return 100000;
+  if(mine === 0) return -100000;
+
+  let score = (mine-theirs)*130;
+  score += (myMoves-theirMoves)*7;
+  score -= theirCaps*80;
+  score += myCaps*45;
+  score += positional;
+
+  return score;
+}
+
+function quiesce(state,alpha,beta,player,ply,deadline,tt) {
+  const stand = evaluateStrong(state,player);
+  const maximizing = state.turn === player;
+
+  if(maximizing) {
+    if(stand >= beta) return stand;
+    if(stand > alpha) alpha = stand;
+  } else {
+    if(stand <= alpha) return stand;
+    if(stand < beta) beta = stand;
+  }
+
+  if(ply >= STRONG_QUIESCE_PLY) return stand;
+  if(performance.now() > deadline) return stand;
+
+  let actions = captureActions(state.board,state.turn,state.first);
+
+  if(state.chainFrom >= 0) {
+    actions = actions.filter(a => a.from === state.chainFrom);
+  }
+
+  if(!actions.length) return stand;
+
+  let best = stand;
+
+  for(const action of actions) {
+    const next = transition(state,action);
+    const value = quiesce(next,alpha,beta,player,ply+1,deadline,tt);
+
+    if(maximizing) {
+      if(value > best) best = value;
+      if(best > alpha) alpha = best;
+    } else {
+      if(value < best) best = value;
+      if(best < beta) beta = best;
+    }
+
+    if(alpha >= beta) break;
+  }
+
+  return best;
+}
+
+function searchStrong(state,depth,alpha,beta,player,ply,deadline,tt) {
+  const myPieces = countPieces(state.board,player);
+  const enemyPieces = countPieces(state.board,opponent(player));
+
+  if(enemyPieces === 0) return 100000-ply;
+  if(myPieces === 0) return -100000+ply;
+
+  const key = boardKey(state.board,state.turn,state.first);
+  const hit = tt.get(key);
+
+  if(hit && hit.depth >= depth) {
+    if(hit.flag === 0) return hit.value;
+    if(hit.flag === 1 && hit.value <= alpha) return hit.value;
+    if(hit.flag === 2 && hit.value >= beta) return hit.value;
+  }
+
+  if(depth <= 0) return quiesce(state,alpha,beta,player,ply,deadline,tt);
+
+  if(performance.now() > deadline) return evaluateStrong(state,player);
+
+  let actions = getActions(state);
+
+  if(!actions.length) return evaluateStrong(state,player);
+
+  const ordered = actions.map(action => ({
+    action:action,
+    cap:(action.type === "move")
+      ? captureCountAt(state.board,action.to,state.turn)
+      : 0
+  }));
+
+  ordered.sort((a,b) => b.cap - a.cap);
+
+  actions = ordered.slice(0,10).map(entry => entry.action);
+
+  const maximizing = state.turn === player;
+
+  let best = maximizing ? -Infinity : Infinity;
+  let a = alpha;
+  let b = beta;
+
+  for(const action of actions) {
+    const next = transition(state,action);
+    const value = searchStrong(next,depth-1,a,b,player,ply+1,deadline,tt);
+
+    if(maximizing) {
+      if(value > best) best = value;
+      if(best > a) a = best;
+    } else {
+      if(value < best) best = value;
+      if(best < b) b = best;
+    }
+
+    if(a >= b) break;
+  }
+
+  const flag = (best <= alpha) ? 1 : ((best >= beta) ? 2 : 0);
+
+  tt.set(key,{depth:depth,value:best,flag:flag});
+
+  return best;
+}
+
+function chooseStrongAction(state,player,chain,timeBudget) {
+  const boardNow = state.board;
+  const budget = Math.max(80,timeBudget || STRONG_TIME_MS);
+  const deadline = performance.now() + budget;
+
+  let actions = getActions(state);
+
+  if(chain && chain.extraTurn && chain.extraFrom >= 0) {
+    actions = actions.filter(
+      (a) => a.type === "move" && a.from === chain.extraFrom
+    );
+
+    const chainCaptures = actions.filter(
+      (a) => captureCountOn(boardNow,a.from,a.to,player) > 0
+    );
+
+    if(chainCaptures.length) actions = chainCaptures;
+  }
+
+  if(!actions.length) return null;
+
+  const captures = actions.filter(
+    (a) => a.type === "move" && captureCountAt(boardNow,a.to,player) > 0
+  );
+
+  let pool = captures.length ? captures : actions;
+
+  const scored = pool.map(action => ({
+    action:action,
+    cap:(action.type === "move")
+      ? captureCountAt(boardNow,action.to,player)
+      : 0
+  }));
+
+  scored.sort((a,b) => b.cap - a.cap);
+
+  pool = scored.map(entry => entry.action);
+
+  const tt = new Map();
+
+  let bestAction = pool[0];
+
+  for(let depth = 1;depth <= STRONG_MAX_DEPTH;depth++) {
+    let localBest = -Infinity;
+    let localActions = [];
+    let completed = true;
+
+    for(const action of pool) {
+      if(performance.now() > deadline) { completed = false; break; }
+
+      const next = transition(state,action);
+      const value = searchStrong(
+        next,depth-1,-Infinity,Infinity,player,1,deadline,tt
+      );
+
+      if(value > localBest) {
+        localBest = value;
+        localActions = [action];
+      } else if(value === localBest) {
+        localActions.push(action);
+      }
+    }
+
+    if(!completed || !localActions.length) break;
+
+    bestAction = localActions[0];
+
+    // الحركة الأحسن تتحط الأول في الجولة الجاية.
+    pool = [bestAction].concat(pool.filter(a => a !== bestAction));
+
+    if(performance.now() > deadline) break;
+  }
+
+  return bestAction;
 }
 
 /* ==========================================
