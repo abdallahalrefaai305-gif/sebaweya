@@ -301,6 +301,65 @@ h1 {
   background:var(--c21);
 }
 .awaiting-title {font-size:12.5px;font-weight:bold;color:var(--c10);line-height:1.7}
+.gate {
+  position:fixed;
+  inset:0;
+  z-index:120;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:16px;
+  background:linear-gradient(160deg,var(--c13),var(--c14) 60%,var(--c7));
+  overflow-y:auto;
+}
+.gate-card {
+  width:100%;
+  max-width:420px;
+  text-align:center;
+}
+.gate-card img {
+  width:82px;
+  height:82px;
+  border-radius:20px;
+  box-shadow:0 8px 24px #0007;
+}
+.gate-card h1 {margin:12px 0 4px}
+.gate-lead {
+  color:var(--c12);
+  font-size:13px;
+  line-height:1.9;
+  margin:10px 0 16px;
+}
+.gate-note {
+  color:var(--c23);
+  font-size:11px;
+  line-height:1.8;
+  margin-top:10px;
+}
+.gate-err {color:#e06c6c;font-size:11.5px;line-height:1.8;margin-top:8px}
+.gate-btn {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:9px;
+  width:100%;
+  padding:14px;
+  border-radius:12px;
+  border:none;
+  background:#fff;
+  color:#1f1f1f;
+  font-size:15px;
+  font-weight:bold;
+  box-shadow:0 6px 18px #0006;
+}
+.gate-btn .g {
+  font-weight:bold;
+  font-size:19px;
+  background:conic-gradient(from -45deg,#ea4335 110deg,#4285f4 90deg 180deg,#34a853 180deg 270deg,#fbbc05 270deg);
+  -webkit-background-clip:text;
+  background-clip:text;
+  color:transparent;
+}
 .legal {
   position:fixed;
   inset:0;
@@ -618,6 +677,23 @@ html[data-theme="light"]{--c0:#eceef1; --c1:#eceef1; --c2:#dfe3e8; --c3:#dfe3e8;
   <div class="subtitle">لعبة القشاط المصرية الشعبية</div>
 </header>
 
+<div class="gate hidden" id="gateScreen">
+  <div class="gate-card">
+    <img src="./icon-192.png" alt="السبعاوية">
+    <h1>السبعاوية 🇪🇬</h1>
+    <p class="gate-lead">
+      سجّل بحساب جوجل عشان كودك ونقطك يتحفظوا معاك على أي جهاز،
+      ومحدش يقدر يزوّر نقطك.
+    </p>
+    <button class="gate-btn" id="gateGoogle" type="button">
+      <span class="g">G</span> سجّل بجوجل
+    </button>
+    <button class="ghost-btn hidden" id="gateSkip" type="button">كمّل من غير حساب</button>
+    <div class="gate-err" id="gateMsg"></div>
+    <div class="gate-note" id="gateNote"></div>
+  </div>
+</div>
+
 <div class="legal hidden" id="legalBox">
   <div class="legal-inner">
     <h2 id="legalTitle">سياسة الخصوصية</h2>
@@ -839,7 +915,7 @@ html[data-theme="light"]{--c0:#eceef1; --c1:#eceef1; --c2:#dfe3e8; --c3:#dfe3e8;
 
 </section>
 
-<div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية · <span id="verLabel">v22</span></div>
+<div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية · <span id="verLabel">v23</span></div>
 </div>
 
 <div class="modal-backdrop hidden" id="modal">
@@ -4939,9 +5015,13 @@ function applyProfile(profile) {
   renderProfile();
   updatePlayerBar();
   renderGoogleBox();
+
+  if(profile.google) clearGate();
 }
 
 async function bootPlayer() {
+  try { firstLaunchBoot = !localStorage.getItem(CODE_KEY); } catch(error) { firstLaunchBoot = true; }
+
   try { mySecret = localStorage.getItem(SECRET_KEY) || ""; } catch(error) { mySecret = ""; }
 
   if(mySecret.length < 32) mySecret = randomSecret();
@@ -5502,6 +5582,58 @@ function renderAwaiting() {
 }
 
 /* ------------------------------------------
+   شاشة التسجيل عند أول تشغيل
+   ------------------------------------------ */
+
+// true = التسجيل بجوجل إلزامي عند أول تشغيل. false = ممكن اللاعب يكمّل من غير حساب.
+const REQUIRE_GOOGLE_FIRST = true;
+
+const GATE_KEY = "sebaweya_gate_v1";
+
+let firstLaunchBoot = false;
+
+function gatePending() {
+  try { return localStorage.getItem(GATE_KEY) === "1"; } catch(error) { return false; }
+}
+
+function showGate(message) {
+  try { localStorage.setItem(GATE_KEY,"1"); } catch(error) {}
+
+  const gate = document.getElementById("gateScreen");
+  if(!gate) return;
+
+  const skip = document.getElementById("gateSkip");
+  if(skip) skip.classList.toggle("hidden",REQUIRE_GOOGLE_FIRST);
+
+  const note = document.getElementById("gateNote");
+  if(note) {
+    note.textContent = REQUIRE_GOOGLE_FIRST
+      ? "لازم تسجّل بجوجل عشان تلعب. الكود والنقط بيتربطوا بحسابك من أول مرة."
+      : "لو سجّلت بجوجل، كودك ونقطك هيفضلوا معاك على أي جهاز.";
+  }
+
+  const msg = document.getElementById("gateMsg");
+  if(msg) msg.textContent = message || "";
+
+  gate.classList.remove("hidden");
+}
+
+function hideGate() {
+  const gate = document.getElementById("gateScreen");
+  if(gate) gate.classList.add("hidden");
+}
+
+function clearGate() {
+  try { localStorage.removeItem(GATE_KEY); } catch(error) {}
+  hideGate();
+}
+
+function skipGate() {
+  if(REQUIRE_GOOGLE_FIRST) return;
+  clearGate();
+}
+
+/* ------------------------------------------
    الخصوصية وبنود الاستخدام (روابط شاشة موافقة جوجل)
    ------------------------------------------ */
 
@@ -5583,6 +5715,12 @@ function checkLegalHash() {
 
   const decline = document.getElementById("inviteDecline");
   if(decline) decline.onclick = () => respondInvite(false);
+
+  const gateGoogle = document.getElementById("gateGoogle");
+  if(gateGoogle) gateGoogle.onclick = startGoogleSignIn;
+
+  const gateSkip = document.getElementById("gateSkip");
+  if(gateSkip) gateSkip.onclick = skipGate;
 
   const legalClose = document.getElementById("legalClose");
   if(legalClose) legalClose.onclick = hideLegal;
@@ -5896,6 +6034,16 @@ resetGameState();
 
   if(googleSession) {
     await applyGoogleSession();
+  }
+
+  const linked = !!(myProfile && myProfile.google);
+
+  if(!linked && (firstLaunchBoot || gatePending())) {
+    showGate(hashResult && hashResult.error
+      ? "تسجيل جوجل ما كملش، جرب تاني."
+      : "");
+  } else {
+    hideGate();
   }
 
   renderFriends();
