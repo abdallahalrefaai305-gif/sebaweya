@@ -301,6 +301,27 @@ h1 {
   background:var(--c21);
 }
 .awaiting-title {font-size:12.5px;font-weight:bold;color:var(--c10);line-height:1.7}
+.legal {
+  position:fixed;
+  inset:0;
+  z-index:90;
+  background:#000c;
+  padding:14px;
+  overflow-y:auto;
+}
+.legal-inner {
+  max-width:520px;
+  margin:0 auto;
+  background:linear-gradient(145deg,var(--c13),var(--c14));
+  border:1px solid var(--c15);
+  border-radius:14px;
+  padding:14px;
+  box-shadow:0 10px 40px #0009;
+}
+.legal h2 {color:var(--c10);font-size:17px;margin:0 0 10px}
+.legal p {color:var(--c12);font-size:12.5px;line-height:1.9;margin:0 0 9px}
+.legal li {color:var(--c12);font-size:12.5px;line-height:1.9;margin-bottom:6px}
+.legal ul {padding-inline-start:18px;margin:0 0 10px}
 .invite-banner {
   position:fixed;
   inset-inline:8px;
@@ -596,6 +617,14 @@ html[data-theme="light"]{--c0:#eceef1; --c1:#eceef1; --c2:#dfe3e8; --c3:#dfe3e8;
   <h1>السبعاوية 🇪🇬</h1>
   <div class="subtitle">لعبة القشاط المصرية الشعبية</div>
 </header>
+
+<div class="legal hidden" id="legalBox">
+  <div class="legal-inner">
+    <h2 id="legalTitle">سياسة الخصوصية</h2>
+    <div id="legalBody"></div>
+    <button class="primary-btn" id="legalClose" type="button">رجوع للعبة</button>
+  </div>
+</div>
 
 <div class="invite-banner hidden" id="inviteBanner">
   <div class="ib-title" id="inviteTitle">دعوة للعب</div>
@@ -5428,6 +5457,59 @@ function renderAwaiting() {
 }
 
 /* ------------------------------------------
+   الخصوصية وبنود الاستخدام (روابط شاشة موافقة جوجل)
+   ------------------------------------------ */
+
+const LEGAL_TEXT = {
+  privacy: {
+    title: "سياسة الخصوصية",
+    html:
+      "<p>السبعاوية لعبة ترفيهية. دي البيانات اللي بنحتفظ بيها وليه:</p>" +
+      "<ul>" +
+      "<li>كود اللاعب (زي SAB-7K4Q) والنقط وعدد المباريات والفوز والخسارة والتعادل: بتتحفظ على سيرفر (Supabase) عشان حسابك يفضل معاك على أي جهاز.</li>" +
+      "<li>الاسم اللي بتكتبه: بيظهر لأصدقائك وفي قائمة التصنيف.</li>" +
+      "<li>لو ربطت حساب جوجل: بنحتفظ بمعرّف حساب جوجل بس (بدون كلمة سر) عشان نعرف نرجّعلك كودك على جهاز تاني. مش بنقرا بريدك ولا بنبعته لحد.</li>" +
+      "<li>قائمة أصدقائك وطلبات الصداقة والدعوات: عشان تقدروا تلعبوا مع بعض.</li>" +
+      "<li>مش بنجمع موقعك ولا جهات اتصالك ولا أي بيانات تانية من موبايلك.</li>" +
+      "</ul>" +
+      "<p>مفيش إعلانات ولا بيع بيانات لأي طرف تالت. لو عايز تمسح بياناتك، كلّم صاحب اللعبة وهو هيمسحها.</p>"
+  },
+  terms: {
+    title: "بنود الاستخدام",
+    html:
+      "<p>باستخدامك اللعبة، إنت موافق على الآتي:</p>" +
+      "<ul>" +
+      "<li>اللعبة للاستخدام الشخصي والترفيهي.</li>" +
+      "<li>ممنوع التلاعب بالنقط أو محاولة الدخول على حساب حد تاني.</li>" +
+      "<li>كود اللاعب هو مفتاح حسابك، متديهوش لحد مش واثق فيه.</li>" +
+      "<li>الخدمة بتقدم «زي ما هي» وممكن تتوقف أو تتغير في أي وقت.</li>" +
+      "</ul>"
+  }
+};
+
+function showLegal(kind) {
+  const data = LEGAL_TEXT[kind];
+  if(!data) return;
+
+  document.getElementById("legalTitle").textContent = data.title;
+  document.getElementById("legalBody").innerHTML = data.html;
+  document.getElementById("legalBox").classList.remove("hidden");
+}
+
+function hideLegal() {
+  document.getElementById("legalBox").classList.add("hidden");
+
+  if(location.hash === "#privacy" || location.hash === "#terms") {
+    history.replaceState(null,"",gamePageURL() + location.search);
+  }
+}
+
+function checkLegalHash() {
+  const hash = (location.hash || "").replace("#","");
+  if(hash === "privacy" || hash === "terms") showLegal(hash);
+}
+
+/* ------------------------------------------
    ربط الأزرار
    ------------------------------------------ */
 
@@ -5456,6 +5538,12 @@ function renderAwaiting() {
 
   const decline = document.getElementById("inviteDecline");
   if(decline) decline.onclick = () => respondInvite(false);
+
+  const legalClose = document.getElementById("legalClose");
+  if(legalClose) legalClose.onclick = hideLegal;
+
+  window.addEventListener("hashchange",checkLegalHash);
+  checkLegalHash();
 
   const nameInput = document.getElementById("playerNameInput");
   if(nameInput) {
