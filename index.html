@@ -4864,6 +4864,7 @@ const CODE_KEY = "sebaweya_code_v1";
 const SYNC_KEY = "sebaweya_sync_done_v1";
 const SESSION_KEY = "sebaweya_gsession_v1";
 const INVITE_SKIP_KEY = "sebaweya_invite_skip_";
+const PENDING_KEY = "sebaweya_pending_v1";
 
 let mySecret = "";
 let myCode = "";
@@ -4969,6 +4970,7 @@ async function bootPlayer() {
 
   if(myCode) {
     await syncLocalScores();
+    await flushPendingResults();
     startAccountTimers();
     pollInvites();
   }
@@ -5026,8 +5028,49 @@ async function pushPlayerName() {
   } catch(error) {}
 }
 
+function queueResult(outcome) {
+  try {
+    const list = JSON.parse(localStorage.getItem(PENDING_KEY) || "[]");
+    if(Array.isArray(list) && list.length < 20) list.push(outcome);
+    localStorage.setItem(PENDING_KEY,JSON.stringify(Array.isArray(list) ? list : [outcome]));
+  } catch(error) {}
+}
+
+async function flushPendingResults() {
+  if(!myCode) return;
+
+  let list = [];
+
+  try {
+    list = JSON.parse(localStorage.getItem(PENDING_KEY) || "[]");
+  } catch(error) {}
+
+  if(!Array.isArray(list) || !list.length) return;
+
+  const left = [];
+
+  for(const outcome of list) {
+    try {
+      applyProfile(await rpcCall("player_record",{
+        p_code:myCode,
+        p_secret:mySecret,
+        p_result:outcome
+      }));
+    } catch(error) {
+      if(!error.code) left.push(outcome);
+    }
+  }
+
+  try { localStorage.setItem(PENDING_KEY,JSON.stringify(left)); } catch(error) {}
+}
+
 async function serverRecord(outcome) {
-  if(!myCode || !outcome) return;
+  if(!outcome) return;
+
+  if(!myCode) {
+    queueResult(outcome);
+    return;
+  }
 
   try {
     applyProfile(await rpcCall("player_record",{
@@ -5035,7 +5078,9 @@ async function serverRecord(outcome) {
       p_secret:mySecret,
       p_result:outcome
     }));
-  } catch(error) {}
+  } catch(error) {
+    if(!error.code) queueResult(outcome);
+  }
 }
 
 function startAccountTimers() {
@@ -5761,6 +5806,8 @@ document.getElementById("restart").onclick = () => {
 };
 
 document.addEventListener("visibilitychange", () => {
+  if(document.visibilityState === "visible") flushPendingResults();
+
   if(document.visibilityState === "visible" && online && onlineReady) {
     sendHeartbeat();
     pollRoom();
