@@ -1,4 +1,4 @@
-const CACHE = 'sebaweya-v14';
+const CACHE = 'sebaweya-v22';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-512-maskable.png'];
 
 self.addEventListener('install', (e) => {
@@ -15,6 +15,12 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
+
+  // أي طلب بره اللعبة (Supabase مثلًا) يروح للمتصفح مباشرة بدون كاش.
+  let url;
+  try { url = new URL(req.url); } catch (err) { return; }
+  if (url.origin !== self.location.origin) return;
+
   if (req.mode === 'navigate') {
     e.respondWith(
       fetch(req).then((res) => {
@@ -25,6 +31,7 @@ self.addEventListener('fetch', (e) => {
     );
     return;
   }
+
   e.respondWith(
     caches.match(req).then((hit) => hit || fetch(req).then((res) => {
       const copy = res.clone();
