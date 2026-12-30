@@ -917,7 +917,7 @@ html[data-theme="light"]{--c0:#eceef1; --c1:#eceef1; --c2:#dfe3e8; --c3:#dfe3e8;
 
 </section>
 
-<div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية · <span id="verLabel">v25</span></div>
+<div class="footer">السبعاوية 🇪🇬 — لعبة تراثية مصرية · <span id="verLabel">v26</span></div>
 </div>
 
 <div class="modal-backdrop hidden" id="modal">
@@ -4550,6 +4550,8 @@ function recordResult(winner) {
   serverRecord(outcome);
 
   refreshMyPoints();
+
+  nativeMatchEnd();
 }
 
 function resultPointsLine(winner) {
@@ -5333,8 +5335,93 @@ function captureHashSession() {
   return {ok:true};
 }
 
+/* ------------------------------------------
+   جسر التطبيق (أندرويد): إعلانات + دخول جوجل
+   ------------------------------------------ */
+
+function isNativeApp() {
+  return !!(window.AndroidBridge && window.AndroidBridge.isNative && window.AndroidBridge.isNative());
+}
+
+function nativeMatchEnd() {
+  if(!isNativeApp()) return;
+
+  try { window.AndroidBridge.onMatchEnd(); } catch(error) {}
+}
+
+function setRewardButtonState(disabled,label) {
+  const button = document.getElementById("rewardAdBtn");
+
+  if(!button) return;
+
+  button.disabled = !!disabled;
+
+  if(label) button.textContent = label;
+}
+
+function setupNativeBridge() {
+  if(!isNativeApp()) return;
+
+  document.body.classList.add("native-app");
+
+  const box = document.getElementById("googleBox");
+
+  if(!box || document.getElementById("rewardAdBtn")) return;
+
+  const button = document.createElement("button");
+
+  button.id = "rewardAdBtn";
+  button.className = "btn";
+  button.style.marginTop = "10px";
+  button.textContent = "🎁 اتفرج على إعلان وخد 10 نقط";
+  button.onclick = function() {
+    setRewardButtonState(true,"⏳ بنجهز الإعلان...");
+
+    try { window.AndroidBridge.showRewarded(); }
+    catch(error) { setRewardButtonState(false,"🎁 اتفرج على إعلان وخد 10 نقط"); }
+  };
+
+  box.parentNode.insertBefore(button,box.nextSibling);
+}
+
+window.SebaweyaNative = {
+  onReward: async function() {
+    setRewardButtonState(true,"⏳ بنضيف النقط...");
+
+    let message = "تمام، النقط اتضافت.";
+
+    try {
+      const result = await rpcCall("player_ad_points",{p_code:myCode,p_secret:mySecret});
+
+      if(result && result.ok) {
+        message = "🎁 +" + result.awarded + " نقطة. باقي " + result.left + " إعلان النهاردة.";
+      } else if(result && result.reason === "DAILY_LIMIT") {
+        message = "خلصت إعلانات النهاردة، ارجع بكرة.";
+      }
+
+      await refreshMyPoints();
+    } catch(error) {
+      message = "مش عارفين نضيف النقط دلوقتي، جرب تاني.";
+    }
+
+    setRewardButtonState(false,"🎁 اتفرج على إعلان وخد 10 نقط");
+
+    try { alert(message); } catch(error) {}
+  },
+  onRewardFailed: function() {
+    setRewardButtonState(false,"🎁 اتفرج على إعلان وخد 10 نقط");
+  }
+};
+
 function startGoogleSignIn() {
   googleError = "";
+
+  if(isNativeApp()) {
+    try {
+      window.AndroidBridge.startSignIn();
+      return;
+    } catch(error) {}
+  }
 
   const redirect = gamePageURL();
 
@@ -6027,6 +6114,8 @@ resetGameState();
   const hashResult = captureHashSession();
 
   googleSession = loadGoogleSession();
+
+  setupNativeBridge();
 
   if(hashResult && hashResult.error) {
     googleError = "تسجيل دخول جوجل ما كملش، جرب تاني.";
